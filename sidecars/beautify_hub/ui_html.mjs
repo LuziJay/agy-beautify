@@ -1223,6 +1223,13 @@ export function createSidebarHtml() {
               <button id="btnExtSaveDirective" type="button" class="btn primary">保存规则</button>
               <span id="dshDirectiveMsg" class="sub-txt"></span>
             </div>
+            <div class="toggle-row" style="margin-top:8px;">
+              <div>
+                <div class="toggle-title">🎨 强制锁定生图渠道（禁用内置生图）</div>
+                <div class="toggle-sub">勾选后自动注入约束：生图/仿图/改图必派「生图设计员 (image)」渠道，禁调内置 image-generator；默认不全局强制</div>
+              </div>
+              <input id="chkExtLockImageRole" type="checkbox" />
+            </div>
             <div id="dshRoleGrid" style="margin-top:8px;"></div>
             <div id="dshRoleTools" class="dsh-role-tools"><button id="btnExtAddRole" type="button" class="btn">➕ 添加自定义角色</button><span id="dshRoleMsg" class="sub-txt"></span></div>
             <div id="dshRoleEditor" class="dsh-role-editor">

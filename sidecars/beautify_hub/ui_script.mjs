@@ -1686,6 +1686,8 @@ function renderExtSubagent(data) {
 
   const chkAutoReuse = document.getElementById('chkExtAutoReuse');
   if (chkAutoReuse) chkAutoReuse.checked = ext.autoSessionReuse !== false;
+  const chkLockImageRole = document.getElementById('chkExtLockImageRole');
+  if (chkLockImageRole) chkLockImageRole.checked = ext.lockImageRole === true;
   const warmTxt = document.getElementById('dshWarmSessionsTxt');
   const warmList = Array.isArray(ext.warmSessions) ? ext.warmSessions : [];
   if (warmTxt) {
@@ -3128,6 +3130,12 @@ for (const b of document.querySelectorAll('#segExtOrchMode button')) {
 
 document.getElementById('chkExtAutoReuse')?.addEventListener('change', async ev => {
   await post('/api/ext-subagent/config', { extSubagentAutoReuseSession: Boolean(ev.target.checked), conversationId: getExtConvId() });
+  lastExtSubagentSig = '';
+  await refresh(false);
+});
+
+document.getElementById('chkExtLockImageRole')?.addEventListener('change', async (ev) => {
+  await post('/api/ext-subagent/config', { extSubagentLockImageRole: Boolean(ev.target.checked), conversationId: getExtConvId() });
   lastExtSubagentSig = '';
   await refresh(false);
 });

@@ -310,6 +310,7 @@ export const DEFAULT_SETTINGS = {
   extSubagentPermissionMode: 'read-only', // 'read-only' | 'workspace-write' | 'danger-full-access'
   extSubagentOrchestrationMode: 'balanced', // 'balanced' | 'aggressive' | 'manual'
   extSubagentAutoReuseSession: true,
+  extSubagentLockImageRole: false,
   extSubagentCustomDirective: '',
   extSubagentTimeoutSec: 360,
   extSubagentMaxConcurrent: 2,
@@ -1116,6 +1117,7 @@ export function sanitizeSettings(raw) {
     extSubagentPermissionMode: oneOf(obj.extSubagentPermissionMode, ['read-only', 'workspace-write', 'danger-full-access'], DEFAULT_SETTINGS.extSubagentPermissionMode),
     extSubagentOrchestrationMode: oneOf(obj.extSubagentOrchestrationMode, ['balanced', 'aggressive', 'manual'], DEFAULT_SETTINGS.extSubagentOrchestrationMode),
     extSubagentAutoReuseSession: bool('extSubagentAutoReuseSession', DEFAULT_SETTINGS.extSubagentAutoReuseSession),
+    extSubagentLockImageRole: bool('extSubagentLockImageRole', DEFAULT_SETTINGS.extSubagentLockImageRole),
     extSubagentCustomDirective: typeof obj.extSubagentCustomDirective === 'string'
       ? obj.extSubagentCustomDirective.trim().slice(0, 400)
       : DEFAULT_SETTINGS.extSubagentCustomDirective,

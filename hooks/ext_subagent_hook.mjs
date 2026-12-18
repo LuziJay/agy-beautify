@@ -30,6 +30,7 @@ export function buildEnabledSystemInstruction({
   routingPolicy = 'orchestrator-free',
   orchestrationMode = 'balanced',
   autoSessionReuse = true,
+  lockImageRole = false,
   customDirective = '',
   allowedModels = [],
   rolePresets = [],
@@ -72,6 +73,12 @@ export function buildEnabledSystemInstruction({
     }).filter(Boolean).join(', ')
     : '';
   const roleIdsArg = roleList.map(r => cleanInline(r?.id)).filter(Boolean).join('|') || 'research|coder|debugger|tester|image';
+  const imgRole = lockImageRole === true ? roleList.find(r => cleanInline(r?.id) === 'image') : null;
+  const imgModelKey = cleanInline(imgRole?.modelKey).slice(0, 96);
+  const imgModelHint = imgModelKey ? ` (${imgModelKey})` : '';
+  const lockImageNote = lockImageRole === true
+    ? `- Image Generation Lock (ACTIVE): STRICTLY PROHIBITED from calling Antigravity built-in \`image-generator\`! For ANY image generation, editing, or reference-image task, ALWAYS dispatch \`dsh_run\` with \`role_id="image"\`${imgModelHint} (do NOT pass \`model\`/\`provider\`/\`model_key\` so the locked role channel is enforced).`
+    : '';
 
   const cacheNote = autoSessionReuse
     ? 'AUTO-STICKY WARM SESSIONS ON: Same (role + model + permission) auto-reuses warm session_id within 15 min (<48K tok) for 80-95% KV cache hit! Keep one model per sub-workflow and pass file paths in `task` instead of pasting large files.'
@@ -103,6 +110,7 @@ export function buildEnabledSystemInstruction({
     `- NO DOUBLE-READING + VERIFY EVERY CLAIM RULE (TOKEN SAVINGS + PRECISION): Ask \`dsh_run\` for a compact self-verifying summary (<=3,500 chars for research/audit with exact \`file:Lstart-Lend\` + 1-2 line verbatim quotes + preceding guard check; <=2,500 chars for disk-written coding — NEVER paste full source code back!). Once \`dsh_run\` returns, NEVER full-read those same files again in the main model! Instead, BEFORE writing your final answer: (a) for research/audit/debugging, run ONE parallel turn of small \`read_file\` spot-checks covering EVERY high-severity risk/bug/claim you report (45-60 lines each, starting >=20 lines BEFORE the cited line so you verify no earlier \`if/continue/return\` or platform guard invalidates it); (b) for disk-written coding/testing, verify with a quick test run if DSH has not already shown passing test output.`,
     `- Scope, Parallelism & Timeout Discipline: ${parallelNote} ALWAYS scope \`task\` strictly to exact target files — NEVER tell dsh to "explore sibling/UI/test files as needed". If a call ever returns \`timeout\` with a \`session_id\`, immediately recover via one short \`dsh_run(session_id="...", task="STOP calling tools; synthesize final answer directly from already-read files.")\` instead of redoing work in the main model.`,
     `- Cache & Hybrid Playbook: ${cacheNote} For up-to-date external facts, run concise \`search_web\` yourself then dispatch synthesis to \`dsh_run\`. NEVER retry tight loops on 401/429.`,
+    lockImageNote,
     cleanDirective ? `- User custom orchestration rule: ${cleanDirective}` : '',
   ].filter(Boolean).join('\n');
 }
@@ -186,7 +194,7 @@ export function processExtSubagentHook(payload, { statePath = getExtSubagentStat
       : '';
     const roleHash = createHash('sha1').update(JSON.stringify(state.rolePresets || [])).digest('hex').slice(0, 8);
     const nextSig = effective
-      ? `on43:${effectiveBackend}:${defaultKey}:${state.modelRoutingPolicy}:${state.orchestrationMode || 'balanced'}:${state.autoSessionReuse !== false ? 1 : 0}:${state.permissionMode}:${state.maxConcurrent}:${dirHash}:${roleHash}`
+      ? `on44:${effectiveBackend}:${defaultKey}:${state.modelRoutingPolicy}:${state.orchestrationMode || 'balanced'}:${state.autoSessionReuse !== false ? 1 : 0}:${state.lockImageRole === true ? 1 : 0}:${state.permissionMode}:${state.maxConcurrent}:${dirHash}:${roleHash}`
       : 'off';
 
     const needsContextUpdate = Boolean(
@@ -209,6 +217,7 @@ export function processExtSubagentHook(payload, { statePath = getExtSubagentStat
         routingPolicy: state.modelRoutingPolicy,
         orchestrationMode: state.orchestrationMode || 'balanced',
         autoSessionReuse: state.autoSessionReuse !== false,
+        lockImageRole: state.lockImageRole === true,
         customDirective: state.customDirective || '',
         allowedModels: allowedKeys,
         rolePresets: state.rolePresets,

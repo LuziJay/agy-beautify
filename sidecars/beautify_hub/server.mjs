@@ -1442,6 +1442,7 @@ function handleInvoke(payload = {}) {
     if (typeof payload.routingPolicy === 'string') patch.extSubagentRoutingPolicy = payload.routingPolicy;
     if (typeof payload.orchestrationMode === 'string') patch.extSubagentOrchestrationMode = payload.orchestrationMode;
     if (typeof payload.autoSessionReuse === 'boolean') patch.extSubagentAutoReuseSession = payload.autoSessionReuse;
+    if (typeof payload.lockImageRole === 'boolean') patch.extSubagentLockImageRole = payload.lockImageRole;
     if (typeof payload.customDirective === 'string') patch.extSubagentCustomDirective = payload.customDirective;
     if (typeof payload.authMode === 'string') patch.extSubagentAuthMode = payload.authMode;
     if (typeof payload.dshCliPath === 'string') patch.extSubagentDshPath = payload.dshCliPath.trim();
@@ -1992,6 +1993,7 @@ if (isMain) {
       if (typeof data?.extSubagentRoutingPolicy === 'string') patch.extSubagentRoutingPolicy = data.extSubagentRoutingPolicy;
       if (typeof data?.extSubagentOrchestrationMode === 'string') patch.extSubagentOrchestrationMode = data.extSubagentOrchestrationMode;
       if (typeof data?.extSubagentAutoReuseSession === 'boolean') patch.extSubagentAutoReuseSession = data.extSubagentAutoReuseSession;
+      if (typeof data?.extSubagentLockImageRole === 'boolean') patch.extSubagentLockImageRole = data.extSubagentLockImageRole;
       if (typeof data?.extSubagentCustomDirective === 'string') patch.extSubagentCustomDirective = data.extSubagentCustomDirective;
       if (Array.isArray(data?.extSubagentAllowedModels)) patch.extSubagentAllowedModels = data.extSubagentAllowedModels;
       if (Array.isArray(data?.extSubagentRolePresets)) patch.extSubagentRolePresets = data.extSubagentRolePresets;

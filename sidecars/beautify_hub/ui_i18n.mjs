@@ -809,6 +809,8 @@ export const UI_EN_EXACT = {
   '直接派发一条独立任务给所选子模型（回车发送）...': 'Dispatch a standalone task to the selected sub-model (Enter)...',
   '🚀 派发': '🚀 Dispatch',
   '✍️ 自定义编排规则 & 🎭 角色专属模型': '✍️ Custom Orchestration Rules & 🎭 Role Models',
+  '🎨 强制锁定生图渠道（禁用内置生图）': '🎨 Lock Image Gen Channel (Disable Built-in)',
+  '勾选后自动注入约束：生图/仿图/改图必派「生图设计员 (image)」渠道，禁调内置 image-generator；默认不全局强制': 'When checked, auto-injects rule requiring "image" role for image gen/editing and blocks built-in image-generator; off by default',
   '留空则使用默认黄金编排协议...': 'Leave blank for default orchestration guidelines...',
   '保存规则': 'Save Rules',
   '🔑 独立 DeepSeek API Key & 自定义 CLI 路径': '🔑 Dedicated DeepSeek API Key & Custom CLI Path',

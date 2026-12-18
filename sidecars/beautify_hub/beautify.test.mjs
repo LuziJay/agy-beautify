@@ -40,6 +40,7 @@ import {
   resolveDesktopBundleFromPath,
   resolveEffectiveModelTarget,
   sanitizeDshModel,
+  sanitizeExtSubagentState,
   sanitizeRoleId,
   sanitizeRolePresets,
   sanitizeRolePrompt,
@@ -5254,4 +5255,144 @@ test('External Subagent dynamic roles: MCP schema role_id enum removed, hook lis
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('lockImageRole defaults & settings: DEFAULT_SETTINGS/sanitizeExtSubagentState keep false, sanitizeRolePresets keeps image modelKey empty', () => {
+  // 1. Settings default is false
+  assert.equal(DEFAULT_SETTINGS.extSubagentLockImageRole, false);
+
+  // 2. State sanitizer keeps lockImageRole false by default (and true only when strictly true)
+  const stDefault = sanitizeExtSubagentState({});
+  assert.equal(stDefault.lockImageRole, false);
+  assert.equal(sanitizeExtSubagentState({ lockImageRole: 'yes' }).lockImageRole, false);
+  assert.equal(sanitizeExtSubagentState({ lockImageRole: true }).lockImageRole, true);
+
+  // 3. Role preset sanitizer keeps builtin image role modelKey blank (no hardcoded codex default)
+  const presets = sanitizeRolePresets([]);
+  const imgRole = presets.find(r => r.id === 'image');
+  assert.ok(imgRole);
+  assert.equal(imgRole.modelKey, '');
+  assert.equal(DEFAULT_ROLE_PRESETS.find(r => r.id === 'image').modelKey, '');
+  assert.equal(/codex/i.test(JSON.stringify(presets)), false);
+});
+
+test('lockImageRole hook injection & signature toggle: false omits lock note, true injects role_id="image" + bound model and flips signature', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-lock-role-hook-'));
+  try {
+    const statePath = join(root, 'ext-subagent-state.json');
+    // 1. lockImageRole: false -> no Image Generation Lock / image-generator mention
+    updateExtSubagentState({ moduleEnabled: true, globalEnabled: true, lockImageRole: false }, statePath);
+    const hOff = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-lock-off', cwd: root }, { statePath });
+    const sysOff = hOff.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.ok(sysOff.length > 0);
+    assert.equal(sysOff.includes('Image Generation Lock (ACTIVE)'), false);
+    assert.equal(sysOff.includes('image-generator'), false);
+
+    // 2. lockImageRole: true with image role bound to codex-cli::gpt-6.3-astra -> injects lock note with role_id="image" & model hint
+    const boundPresets = sanitizeRolePresets([
+      ...DEFAULT_ROLE_PRESETS,
+      { id: 'image', name: '生图设计员', icon: '🎨', permissionMode: 'workspace-write', modelKey: 'codex-cli::gpt-6.3-astra', prompt: '生成图片' },
+    ]);
+    updateExtSubagentState({ moduleEnabled: true, globalEnabled: true, lockImageRole: true, rolePresets: boundPresets }, statePath);
+    const hOn = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-lock-on', cwd: root }, { statePath });
+    const sysOn = hOn.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    const lockLine = sysOn.split('\n').find(l => l.includes('Image Generation Lock (ACTIVE)')) || '';
+    assert.ok(lockLine.length > 0);
+    assert.ok(lockLine.includes('role_id="image"'));
+    assert.ok(lockLine.includes('(codex-cli::gpt-6.3-astra)'));
+
+    // 3. Toggling lockImageRole false -> true flips hook signature and triggers fresh injection on same conversation
+    const sigStatePath = join(root, 'ext-subagent-state-sig.json');
+    updateExtSubagentState({ moduleEnabled: true, globalEnabled: true, lockImageRole: false, rolePresets: boundPresets }, sigStatePath);
+    const s1 = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-lock-flip', cwd: root }, { statePath: sigStatePath });
+    const sys1 = s1.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.equal(sys1.includes('Image Generation Lock (ACTIVE)'), false);
+
+    // Same settings -> no duplicate injection
+    const s1b = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-lock-flip', cwd: root }, { statePath: sigStatePath });
+    assert.equal(s1b.injectSteps, undefined);
+
+    // Flip lockImageRole to true -> signature changes -> fresh injection with ACTIVE lock note
+    updateExtSubagentState({ lockImageRole: true }, sigStatePath);
+    const s2 = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-lock-flip', cwd: root }, { statePath: sigStatePath });
+    const sys2 = s2.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.ok(sys2.includes('Image Generation Lock (ACTIVE)'));
+    const lockLine2 = sys2.split('\n').find(l => l.includes('Image Generation Lock (ACTIVE)')) || '';
+    assert.ok(lockLine2.includes('(codex-cli::gpt-6.3-astra)'));
+
+    // 4. lockImageRole: true with image role modelKey '' -> still injects ACTIVE lock note without Codex/model hint
+    const blankPresets = sanitizeRolePresets([]);
+    const blankStatePath = join(root, 'ext-subagent-state-blank.json');
+    updateExtSubagentState({ moduleEnabled: true, globalEnabled: true, lockImageRole: true, rolePresets: blankPresets }, blankStatePath);
+    const hBlank = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-lock-blank', cwd: root }, { statePath: blankStatePath });
+    const sysBlank = hBlank.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    const blankLockLine = sysBlank.split('\n').find(l => l.includes('Image Generation Lock (ACTIVE)')) || '';
+    assert.ok(blankLockLine.length > 0);
+    assert.ok(blankLockLine.includes('role_id="image"'));
+    assert.equal(/codex/i.test(blankLockLine), false);
+    assert.equal(blankLockLine.includes('codex-cli::'), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('lockImageRole model resolution: forces image role bound modelKey when locked & !fromPanel, honors fromPanel override and unlocked explicit free model', () => {
+  const catalog = {
+    models: [
+      { provider: 'workbuddy-global', id: 'deepseek-v4.1-flash', key: 'workbuddy-global::deepseek-v4.1-flash', free: true },
+      { provider: 'codex-cli', id: 'gpt-6.3-astra', key: 'codex-cli::gpt-6.3-astra', free: false },
+    ],
+    freeModels: [],
+  };
+  const rolePresets = sanitizeRolePresets([
+    { id: 'image', name: '生图设计员', icon: '🎨', permissionMode: 'workspace-write', modelKey: 'codex-cli::gpt-6.3-astra', prompt: '生成图片' },
+  ]);
+
+  // 1. Locked + !fromPanel + roleId 'image' -> enforces bound image model even when requestedModel tries another model
+  const enforced = resolveEffectiveModelTarget({
+    state: { ...sanitizeExtSubagentState({}), lockImageRole: true, rolePresets },
+    catalog,
+    requestedProvider: 'workbuddy-global',
+    requestedModel: 'deepseek-v4.1-flash',
+    roleId: 'image',
+    fromPanel: false,
+  });
+  assert.equal(enforced.provider, 'codex-cli');
+  assert.equal(enforced.model, 'gpt-6.3-astra');
+  assert.equal(enforced.enforcedFallback, true);
+
+  // 2. Locked + fromPanel: true -> manual panel override wins over image lock
+  const panelOverride = resolveEffectiveModelTarget({
+    state: { ...sanitizeExtSubagentState({}), lockImageRole: true, rolePresets },
+    catalog,
+    requestedProvider: 'workbuddy-global',
+    requestedModel: 'deepseek-v4.1-flash',
+    roleId: 'image',
+    fromPanel: true,
+  });
+  assert.equal(panelOverride.provider, 'workbuddy-global');
+  assert.equal(panelOverride.model, 'deepseek-v4.1-flash');
+  assert.equal(panelOverride.enforcedFallback, false);
+
+  // 3. Unlocked + explicit free model -> not enforced to image role binding
+  const unlocked = resolveEffectiveModelTarget({
+    state: { ...sanitizeExtSubagentState({}), lockImageRole: false, modelRoutingPolicy: 'orchestrator-free', rolePresets },
+    catalog,
+    requestedProvider: 'workbuddy-global',
+    requestedModel: 'deepseek-v4.1-flash',
+    roleId: 'image',
+    fromPanel: false,
+  });
+  assert.equal(unlocked.provider, 'workbuddy-global');
+  assert.equal(unlocked.model, 'deepseek-v4.1-flash');
+  assert.equal(unlocked.enforcedFallback, false);
+});
+
+test('lockImageRole UI presence: sidebar html/script expose chkExtLockImageRole control and script parses cleanly', () => {
+  const html = createSidebarHtml();
+  assert.ok(html.includes('id="chkExtLockImageRole"'));
+  const script = createSidebarScript();
+  assert.ok(script.includes('chkExtLockImageRole'));
+  assert.ok(script.includes('extSubagentLockImageRole'));
+  assert.doesNotThrow(() => new Function(script));
 });

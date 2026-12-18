@@ -1,7 +1,7 @@
 {
   "name": "agy-beautify",
   "displayName": "AGY Beautify",
-  "version": "2.3.4",
+  "version": "2.3.5",
   "description": "Modular all-in-one Antigravity beautification & productivity suite (v2.3.3): 14 independent DIY modules with official plugin UI language toggle (auto / zh-CN / en), layered L1/L2/L3 UI simplification, native Antigravity 2.39+/2.40.0+ system proxy support (No-TUN default-OFF fallback & shortcut-only CDP repair), Windows Electron ASAR handle-lock fix for DSH updater (#19), Codex Desktop App MSIX auto-discovery + GPT-6.3 Astra live models, narrowed conflict detection, narrow-pane popover clamping (#15), custom model-ID regex fix (#14), side-panel Office preview, Feishu/WeCom remote control, 6 atmosphere presets & 8 font packs, TTFT/decode telemetry, Live CoT, and one-click GitHub Release self-update.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

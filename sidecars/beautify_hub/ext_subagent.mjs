@@ -145,6 +145,7 @@ export const DEFAULT_EXT_SUBAGENT_STATE = {
   modelRoutingPolicy: 'orchestrator-free',
   orchestrationMode: 'balanced',
   autoSessionReuse: true,
+  lockImageRole: false,
   customDirective: '',
   allowedModels: [],
   rolePresets: DEFAULT_ROLE_PRESETS,
@@ -513,6 +514,7 @@ export function sanitizeExtSubagentState(raw) {
     modelRoutingPolicy: sanitizeRoutingPolicy(obj.modelRoutingPolicy, 'orchestrator-free'),
     orchestrationMode: sanitizeOrchestrationMode(obj.orchestrationMode, 'balanced'),
     autoSessionReuse: obj.autoSessionReuse !== false,
+    lockImageRole: obj.lockImageRole === true,
     customDirective: typeof obj.customDirective === 'string' ? obj.customDirective.trim().slice(0, 400) : '',
     allowedModels,
     rolePresets: sanitizeRolePresets(obj.rolePresets),
@@ -607,6 +609,7 @@ export function updateExtSubagentState(patch, statePath = getExtSubagentStatePat
     conversations: p.conversations ? { ...p.conversations } : cur.conversations,
     allowedModels: Array.isArray(p.allowedModels) ? [...p.allowedModels] : cur.allowedModels,
     rolePresets: Array.isArray(p.rolePresets) ? p.rolePresets : cur.rolePresets,
+    lockImageRole: typeof p.lockImageRole === 'boolean' ? p.lockImageRole : cur.lockImageRole === true,
   }), statePath);
 }
 
@@ -1258,6 +1261,19 @@ export function resolveEffectiveModelTarget({
 
   // Apply role preset model if roleId matched and caller didn't explicitly pick a model
   const matchedRole = roleId ? (state?.rolePresets || []).find(r => r.id === roleId || r.name === roleId) : null;
+  // Enforce locked image role channel before any panel/model override
+  if (state?.lockImageRole === true && !fromPanel && matchedRole?.id === 'image' && matchedRole?.modelKey) {
+    const sp = splitModelKey(matchedRole.modelKey);
+    if (sp.provider && sp.model) {
+      return {
+        provider: sp.provider,
+        model: sp.model,
+        meta: findMeta(sp.provider, sp.model),
+        enforcedFallback: Boolean((reqProv || reqMod) && (reqProv !== sp.provider || reqMod !== sp.model)),
+        note: `已锁定生图角色「${matchedRole.name}」渠道：${matchedRole.modelKey}`,
+      };
+    }
+  }
   if (!reqProv && !reqMod && matchedRole?.modelKey) {
     const sp = splitModelKey(matchedRole.modelKey);
     if (sp.provider && sp.model) {
@@ -1938,6 +1954,7 @@ export function createExtSubagentManager({
       if (typeof s.extSubagentPermissionMode === 'string' && cur.permissionMode !== s.extSubagentPermissionMode) patch.permissionMode = s.extSubagentPermissionMode;
       if (typeof s.extSubagentOrchestrationMode === 'string' && cur.orchestrationMode !== s.extSubagentOrchestrationMode) patch.orchestrationMode = s.extSubagentOrchestrationMode;
       if (typeof s.extSubagentAutoReuseSession === 'boolean' && cur.autoSessionReuse !== s.extSubagentAutoReuseSession) patch.autoSessionReuse = s.extSubagentAutoReuseSession;
+      if (typeof s.extSubagentLockImageRole === 'boolean' && cur.lockImageRole !== s.extSubagentLockImageRole) patch.lockImageRole = s.extSubagentLockImageRole;
       if (typeof s.extSubagentCustomDirective === 'string' && cur.customDirective !== s.extSubagentCustomDirective) patch.customDirective = s.extSubagentCustomDirective;
       if (Number.isFinite(Number(s.extSubagentTimeoutSec)) && cur.timeoutSec !== Math.round(Number(s.extSubagentTimeoutSec))) patch.timeoutSec = Math.round(Number(s.extSubagentTimeoutSec));
       if (Number.isFinite(Number(s.extSubagentMaxConcurrent)) && cur.maxConcurrent !== Math.round(Number(s.extSubagentMaxConcurrent))) patch.maxConcurrent = Math.round(Number(s.extSubagentMaxConcurrent));
@@ -3361,6 +3378,7 @@ export function createExtSubagentManager({
       modelRoutingPolicy: state.modelRoutingPolicy,
       orchestrationMode: state.orchestrationMode,
       autoSessionReuse: state.autoSessionReuse !== false,
+      lockImageRole: state.lockImageRole === true,
       customDirective: state.customDirective || '',
       allowedModels: state.allowedModels,
       effectiveAllowedModels: effAllowedKeys,
