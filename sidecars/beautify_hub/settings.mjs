@@ -301,10 +301,11 @@ export const DEFAULT_SETTINGS = {
   extSubagentRoutingPolicy: 'orchestrator-free', // 'user-locked' | 'orchestrator-free' | 'orchestrator-any'
   extSubagentAllowedModels: [],
   extSubagentRolePresets: [
-    { id: 'research', name: '代码调研员', icon: '🔍', permissionMode: 'read-only', modelKey: '' },
-    { id: 'coder', name: '编码实现员', icon: '🛠️', permissionMode: 'workspace-write', modelKey: '' },
-    { id: 'debugger', name: '排错架构师', icon: '🧠', permissionMode: 'read-only', modelKey: '' },
-    { id: 'tester', name: '单测审查员', icon: '🧪', permissionMode: 'workspace-write', modelKey: '' },
+    { id: 'research', name: '代码调研员', icon: '🔍', permissionMode: 'read-only', modelKey: '', prompt: '', builtin: true },
+    { id: 'coder', name: '编码实现员', icon: '🛠️', permissionMode: 'workspace-write', modelKey: '', prompt: '', builtin: true },
+    { id: 'debugger', name: '排错架构师', icon: '🧠', permissionMode: 'read-only', modelKey: '', prompt: '', builtin: true },
+    { id: 'tester', name: '单测审查员', icon: '🧪', permissionMode: 'workspace-write', modelKey: '', prompt: '', builtin: true },
+    { id: 'image', name: '生图设计员', icon: '🎨', permissionMode: 'workspace-write', modelKey: '', prompt: '专注于图片生成与视觉素材处理：生成或编辑图片后，务必使用命令将成图 PNG/JPG 复制或保存到任务指定的工作区目标路径，并在摘要中列出最终图片路径与尺寸。', builtin: true },
   ],
   extSubagentPermissionMode: 'read-only', // 'read-only' | 'workspace-write' | 'danger-full-access'
   extSubagentOrchestrationMode: 'balanced', // 'balanced' | 'aggressive' | 'manual'
@@ -1110,7 +1111,7 @@ export function sanitizeSettings(raw) {
       ? obj.extSubagentAllowedModels.filter(x => typeof x === 'string' && /^[a-zA-Z0-9._-]+::[a-zA-Z0-9._:/-]+$/.test(x.trim())).map(x => x.trim()).slice(0, 60)
       : DEFAULT_SETTINGS.extSubagentAllowedModels,
     extSubagentRolePresets: Array.isArray(obj.extSubagentRolePresets) && obj.extSubagentRolePresets.length
-      ? obj.extSubagentRolePresets.slice(0, 12)
+      ? obj.extSubagentRolePresets.slice(0, 24)
       : DEFAULT_SETTINGS.extSubagentRolePresets,
     extSubagentPermissionMode: oneOf(obj.extSubagentPermissionMode, ['read-only', 'workspace-write', 'danger-full-access'], DEFAULT_SETTINGS.extSubagentPermissionMode),
     extSubagentOrchestrationMode: oneOf(obj.extSubagentOrchestrationMode, ['balanced', 'aggressive', 'manual'], DEFAULT_SETTINGS.extSubagentOrchestrationMode),

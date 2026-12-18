@@ -97,11 +97,25 @@ export const STICKY_SESSION_MAX_TOKENS = 48_000;
 export const STICKY_SESSION_MAX_TURNS = 8;
 
 export const DEFAULT_ROLE_PRESETS = [
-  { id: 'research', name: '代码调研员', icon: '🔍', permissionMode: 'read-only', modelKey: '' },
-  { id: 'coder', name: '编码实现员', icon: '🛠️', permissionMode: 'workspace-write', modelKey: '' },
-  { id: 'debugger', name: '排错架构师', icon: '🧠', permissionMode: 'read-only', modelKey: '' },
-  { id: 'tester', name: '单测审查员', icon: '🧪', permissionMode: 'workspace-write', modelKey: '' },
+  { id: 'research', name: '代码调研员', icon: '🔍', permissionMode: 'read-only', modelKey: '', prompt: '', builtin: true },
+  { id: 'coder', name: '编码实现员', icon: '🛠️', permissionMode: 'workspace-write', modelKey: '', prompt: '', builtin: true },
+  { id: 'debugger', name: '排错架构师', icon: '🧠', permissionMode: 'read-only', modelKey: '', prompt: '', builtin: true },
+  { id: 'tester', name: '单测审查员', icon: '🧪', permissionMode: 'workspace-write', modelKey: '', prompt: '', builtin: true },
+  { id: 'image', name: '生图设计员', icon: '🎨', permissionMode: 'workspace-write', modelKey: '', prompt: '专注于图片生成与视觉素材处理：生成或编辑图片后，务必使用命令将成图 PNG/JPG 复制或保存到任务指定的工作区目标路径，并在摘要中列出最终图片路径与尺寸。', builtin: true },
 ];
+
+export function sanitizeRoleId(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  return /^[a-zA-Z0-9._-]{1,48}$/.test(s) ? s : '';
+}
+
+export function sanitizeRolePrompt(raw) {
+  return String(raw || '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600);
+}
 
 export const DSH_MODEL_PRESETS = [
   { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', desc: 'DeepSeek Harness 官方默认模型（高速 · 1M 上下文）', nativeOfficial: true },
@@ -300,8 +314,14 @@ export function buildSubagentPrompt({
   enforceDiscipline = false,
   permissionMode = 'read-only',
   maxSteps = 0,
+  rolePrompt = '',
 } = {}) {
   const cleanTask = String(task || '').trim();
+  const cleanRolePrompt = String(rolePrompt || '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600);
   const files = Array.isArray(contextFiles)
     ? contextFiles.map(f => String(f || '').trim()).filter(Boolean).slice(0, 12)
     : [];
@@ -312,7 +332,8 @@ export function buildSubagentPrompt({
     : 0;
 
   const includeDiscipline = Boolean(enforceDiscipline && !isResumedSession);
-  if (!files.length && !criteria && !fmt && !budget && !includeDiscipline) {
+  const includeRolePrompt = Boolean(cleanRolePrompt && !isResumedSession);
+  if (!files.length && !criteria && !fmt && !budget && !includeDiscipline && !includeRolePrompt) {
     return cleanTask;
   }
 
@@ -328,6 +349,9 @@ export function buildSubagentPrompt({
   const parts = [];
   if (!isResumedSession && roleName) {
     parts.push(`[Role] ${roleName}`);
+  }
+  if (includeRolePrompt) {
+    parts.push(`[Role Profile] ${cleanRolePrompt}`);
   }
   if (includeDiscipline) {
     const safePerm = sanitizePermissionMode(permissionMode, 'read-only');
@@ -365,25 +389,29 @@ export function buildSubagentPrompt({
   return parts.join('\n\n');
 }
 
-function sanitizeRolePresets(raw) {
-  if (!Array.isArray(raw) || raw.length === 0) return DEFAULT_ROLE_PRESETS.map(r => ({ ...r }));
+export function sanitizeRolePresets(raw) {
   const byId = new Map();
-  for (const def of DEFAULT_ROLE_PRESETS) byId.set(def.id, { ...def });
-  for (const item of raw.slice(0, 12)) {
+  for (const def of DEFAULT_ROLE_PRESETS) {
+    byId.set(def.id, { id: def.id, name: def.name, icon: def.icon, permissionMode: def.permissionMode, modelKey: def.modelKey, prompt: sanitizeRolePrompt(def.prompt), builtin: true });
+  }
+  const list = Array.isArray(raw) ? raw.slice(0, 24) : [];
+  for (const item of list) {
     if (!item || typeof item !== 'object') continue;
-    const id = sanitizeDshProvider(item.id, '');
+    const id = sanitizeRoleId(item.id);
     if (!id) continue;
-    const base = byId.get(id) || { id, name: id, icon: '🤖', permissionMode: 'read-only', modelKey: '' };
-    const mk = item.modelKey ? makeModelKey(splitModelKey(item.modelKey).provider, splitModelKey(item.modelKey).model) : '';
+    const base = byId.get(id) || null;
+    const promptInput = item.prompt !== undefined ? item.prompt : (base ? base.prompt : '');
     byId.set(id, {
       id,
-      name: String(item.name || base.name).trim().slice(0, 24) || base.name,
-      icon: String(item.icon || base.icon).trim().slice(0, 6) || base.icon,
-      permissionMode: sanitizePermissionMode(item.permissionMode, base.permissionMode),
-      modelKey: mk,
+      name: String(item.name || (base ? base.name : id)).trim().slice(0, 24) || (base ? base.name : id),
+      icon: String(item.icon || (base ? base.icon : '🤖')).trim().slice(0, 6) || (base ? base.icon : '🤖'),
+      permissionMode: sanitizePermissionMode(item.permissionMode, base ? base.permissionMode : 'read-only'),
+      modelKey: item.modelKey ? makeModelKey(splitModelKey(item.modelKey).provider, splitModelKey(item.modelKey).model) : '',
+      prompt: sanitizeRolePrompt(promptInput),
+      builtin: Boolean(base),
     });
   }
-  return [...byId.values()];
+  return [...byId.values()].slice(0, 24);
 }
 
 function writeJsonAtomic(filePath, data, mode = 0o644) {
@@ -2232,6 +2260,7 @@ export function createExtSubagentManager({
       : buildSubagentPrompt({
         task: cleanTask,
         roleName: displayRole,
+        rolePrompt: matchedRole?.prompt || '',
         contextFiles,
         acceptanceCriteria,
         outputFormat,

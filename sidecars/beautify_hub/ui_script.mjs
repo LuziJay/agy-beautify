@@ -1106,6 +1106,10 @@ let lastImBridgeSig = '';
 let extModelFilter = 'desktop';
 let extModelFilterTouched = false;
 let extResumeSessionId = '';
+let latestCatalogModels = [];
+let latestExtRolePresets = [];
+let editingRoleOriginalId = '';
+let editingRoleIsBuiltin = false;
 
 function escText(v) {
   return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1187,6 +1191,188 @@ function populateModelSelect(sel, models, selectedKey, { includeInherit = false,
       : '暂无可用模型';
     sel.appendChild(emptyOpt);
   }
+}
+
+const ROLE_PERM_META = {
+  'read-only': { tag: '🔒只读', cls: 'ok', label: '只读' },
+  'workspace-write': { tag: '📁可写', cls: 'warn', label: '工作区可写' },
+  'danger-full-access': { tag: '⚡自动', cls: 'err', label: '完全自动' },
+};
+
+function normalizeRolePerm(mode) {
+  return ROLE_PERM_META[mode] ? mode : 'read-only';
+}
+
+function getRolePermMeta(mode) {
+  return ROLE_PERM_META[normalizeRolePerm(mode)];
+}
+
+function setRoleMsg(txt) {
+  const msg = document.getElementById('dshRoleMsg');
+  if (msg) msg.textContent = txt || '';
+}
+
+function getLatestRolePresets() {
+  if (Array.isArray(latestExtRolePresets) && latestExtRolePresets.length) return latestExtRolePresets;
+  const fromData = latestData && latestData.extSubagent && latestData.extSubagent.rolePresets;
+  return Array.isArray(fromData) ? fromData : [];
+}
+
+function getLatestCatalogModels() {
+  if (Array.isArray(latestCatalogModels) && latestCatalogModels.length) return latestCatalogModels;
+  const fromData = latestData && latestData.extSubagent && latestData.extSubagent.catalog && latestData.extSubagent.catalog.models;
+  return Array.isArray(fromData) ? fromData : [];
+}
+
+async function saveRolePresets(nextRoles, okMsg) {
+  if (!Array.isArray(nextRoles) || !nextRoles.length) {
+    setRoleMsg('⚠️ 保存被拒绝：不可清空全部角色');
+    return false;
+  }
+  const curBuiltin = getLatestRolePresets().filter(x => x && x.builtin).length;
+  if (nextRoles.filter(x => x && x.builtin).length < curBuiltin) {
+    setRoleMsg('⚠️ 保存被拒绝：内置角色不可移除');
+    return false;
+  }
+  const res = await post('/api/ext-subagent/config', { extSubagentRolePresets: nextRoles, conversationId: getExtConvId() });
+  if (res && res.ok === false) {
+    setRoleMsg('⚠️ ' + (res.error || '保存角色失败'));
+    return false;
+  }
+  latestExtRolePresets = nextRoles;
+  lastExtSubagentSig = '';
+  setRoleMsg(okMsg || '已保存角色配置');
+  await refresh(false);
+  return true;
+}
+
+function closeRoleEditor() {
+  const editor = document.getElementById('dshRoleEditor');
+  if (editor) editor.classList.remove('show');
+  editingRoleOriginalId = '';
+  editingRoleIsBuiltin = false;
+}
+
+function openRoleEditor(r) {
+  const editor = document.getElementById('dshRoleEditor');
+  if (!editor) return;
+  const title = document.getElementById('dshRoleEditorTitle');
+  const iconEl = document.getElementById('inpExtRoleIcon');
+  const idEl = document.getElementById('inpExtRoleId');
+  const nameEl = document.getElementById('inpExtRoleName');
+  const permEl = document.getElementById('selExtRolePerm');
+  const modelEl = document.getElementById('selExtRoleModel');
+  const promptEl = document.getElementById('txtExtRolePrompt');
+  editingRoleOriginalId = r ? String(r.id || '') : '';
+  editingRoleIsBuiltin = Boolean(r && r.builtin);
+  if (title) title.textContent = r ? '编辑角色' : '新增自定义角色';
+  if (iconEl) iconEl.value = r ? String(r.icon || '') : '';
+  if (idEl) {
+    idEl.value = r ? String(r.id || '') : '';
+    idEl.readOnly = Boolean(r && r.builtin);
+  }
+  if (nameEl) nameEl.value = r ? String(r.name || '') : '';
+  if (permEl) permEl.value = normalizeRolePerm(r && r.permissionMode);
+  if (modelEl) populateModelSelect(modelEl, getLatestCatalogModels(), r ? String(r.modelKey || '') : '', { includeInherit: true });
+  if (promptEl) promptEl.value = r ? String(r.prompt || '') : '';
+  editor.classList.add('show');
+  setRoleMsg('');
+}
+
+async function deleteRolePreset(r) {
+  if (!r || r.builtin) {
+    setRoleMsg('⚠️ 内置角色不可删除');
+    return;
+  }
+  const curRoles = getLatestRolePresets();
+  const nextRoles = curRoles.filter(x => x && x.id !== r.id);
+  const ok = await saveRolePresets(nextRoles, '已删除角色');
+  if (ok && editingRoleOriginalId === r.id) closeRoleEditor();
+}
+
+function ensureEditorModelOptions() {
+  const editorEl = document.getElementById('dshRoleEditor');
+  if (!editorEl || !editorEl.classList.contains('show')) return;
+  const modelEl = document.getElementById('selExtRoleModel');
+  if (!modelEl || document.activeElement === modelEl) return;
+  const keepKey = modelEl.value || '';
+  populateModelSelect(modelEl, getLatestCatalogModels(), keepKey, { includeInherit: true });
+}
+
+function renderRoleGrid(ext, cat) {
+  const roleGrid = document.getElementById('dshRoleGrid');
+  if (!roleGrid) return;
+  const models = (cat && Array.isArray(cat.models) && cat.models.length) ? cat.models : getLatestCatalogModels();
+  if (roleGrid.contains(document.activeElement)) return;
+  roleGrid.innerHTML = '';
+  const roles = Array.isArray(ext.rolePresets) ? ext.rolePresets : [];
+  for (const r of roles) {
+    if (!r || !r.id) continue;
+    const row = document.createElement('div');
+    row.className = 'dsh-role-row';
+    const lbl = document.createElement('div');
+    lbl.className = 'dsh-role-name';
+    lbl.title = String(r.name || r.id) + ' (ID: ' + String(r.id) + ')';
+    lbl.appendChild(document.createTextNode((r.icon || '🤖') + ' ' + (r.name || r.id) + ' '));
+    const authTag = document.createElement('span');
+    authTag.className = 'dsh-role-tag';
+    authTag.textContent = r.builtin ? '内置' : '自定义';
+    lbl.appendChild(authTag);
+    lbl.appendChild(document.createTextNode(' '));
+    const permMeta = getRolePermMeta(r.permissionMode);
+    const permTag = document.createElement('span');
+    permTag.className = 'dsh-role-tag ' + permMeta.cls;
+    permTag.textContent = permMeta.tag;
+    lbl.appendChild(permTag);
+    const sel = document.createElement('select');
+    sel.className = 'dsh-select';
+    populateModelSelect(sel, models, r.modelKey || '', { includeInherit: true, filter: 'all' });
+    sel.onchange = async () => {
+      const baseRoles = getLatestRolePresets();
+      const nextRoles = baseRoles.map(x => (x && x.id === r.id) ? Object.assign({}, x, { modelKey: sel.value }) : x);
+      await saveRolePresets(nextRoles, '已保存角色配置');
+    };
+    const acts = document.createElement('div');
+    acts.className = 'dsh-role-acts';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn';
+    editBtn.textContent = '✎ 编辑';
+    editBtn.title = '编辑角色：' + String(r.name || r.id);
+    editBtn.onclick = () => openRoleEditor(r);
+    acts.appendChild(editBtn);
+    if (!r.builtin) {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn';
+      delBtn.textContent = '🗑 删除';
+      delBtn.title = '删除自定义角色：' + String(r.name || r.id);
+      delBtn.onclick = async () => { await deleteRolePreset(r); };
+      acts.appendChild(delBtn);
+    }
+    row.append(lbl, sel, acts);
+    roleGrid.appendChild(row);
+  }
+}
+
+function renderRunRoleHint(ext, cat) {
+  const hint = document.getElementById('dshRunRoleHint');
+  if (!hint) return;
+  const rid = document.getElementById('selExtRunRole')?.value || '';
+  const roles = Array.isArray(ext.rolePresets) ? ext.rolePresets : [];
+  const r = rid ? roles.find(x => x && x.id === rid) : null;
+  const mk = (r && r.modelKey ? String(r.modelKey) : '').trim();
+  if (!r || !mk) {
+    hint.textContent = '';
+    hint.style.display = 'none';
+    return;
+  }
+  const models = (cat && Array.isArray(cat.models) && cat.models.length) ? cat.models : getLatestCatalogModels();
+  const m = models.find(x => x && x.key === mk);
+  const mLabel = m ? (m.name || m.id || mk) : mk;
+  const permMeta = getRolePermMeta(r.permissionMode);
+  hint.textContent = '🎭 ' + (r.icon || '🤖') + ' ' + (r.name || r.id) + '：将优先使用该角色专属模型 ' + mLabel + ' 与默认权限（' + permMeta.label + '）';
+  hint.style.display = 'block';
 }
 
 function renderExtSubagent(data) {
@@ -1275,6 +1461,8 @@ function renderExtSubagent(data) {
   const apiConns = Array.isArray(ext.apiConnections) ? ext.apiConnections : [];
   const activeBackend = ext.backend || 'deepseek-harness';
   const cat = ext.catalog || { models: [], freeCount: 0, totalCount: 0 };
+  latestCatalogModels = Array.isArray(cat.models) ? cat.models : [];
+  latestExtRolePresets = Array.isArray(ext.rolePresets) ? ext.rolePresets : [];
 
   for (const b of document.querySelectorAll('#segExtBackend button')) {
     b.classList.toggle('active', b.dataset.backend === activeBackend);
@@ -1513,29 +1701,9 @@ function renderExtSubagent(data) {
     dirTxt.value = ext.customDirective || '';
   }
 
-  // Role preset model selectors
-  const roleGrid = document.getElementById('dshRoleGrid');
-  if (roleGrid && !roleGrid.contains(document.activeElement)) {
-    roleGrid.innerHTML = '';
-    for (const r of (ext.rolePresets || [])) {
-      const row = document.createElement('div');
-      row.className = 'dsh-role-row';
-      const lbl = document.createElement('div');
-      lbl.style.cssText = 'font-size:11px;font-weight:600;white-space:nowrap;';
-      lbl.textContent = (r.icon || '🤖') + ' ' + r.name;
-      const sel = document.createElement('select');
-      sel.className = 'dsh-select';
-      populateModelSelect(sel, cat.models, r.modelKey || '', { includeInherit: true, filter: 'all' });
-      sel.onchange = async () => {
-        const nextRoles = (ext.rolePresets || []).map(x => x.id === r.id ? { ...x, modelKey: sel.value } : x);
-        await post('/api/ext-subagent/config', { extSubagentRolePresets: nextRoles, conversationId: getExtConvId() });
-        lastExtSubagentSig = '';
-        await refresh(false);
-      };
-      row.append(lbl, sel);
-      roleGrid.appendChild(row);
-    }
-  }
+  // Role preset model selectors (rendered by shared renderRoleGrid)
+  ensureEditorModelOptions();
+  renderRoleGrid(ext, cat);
 
   // User orchestration deck dropdowns
   const selRunRole = document.getElementById('selExtRunRole');
@@ -1550,6 +1718,7 @@ function renderExtSubagent(data) {
       selRunRole.appendChild(opt);
     }
   }
+  renderRunRoleHint(ext, cat);
   const selRunModel = document.getElementById('selExtRunModel');
   if (selRunModel && document.activeElement !== selRunModel) {
     const prevVal = selRunModel.value;
@@ -2969,6 +3138,66 @@ document.getElementById('btnExtResetSessions')?.addEventListener('click', async 
   lastExtSubagentSig = '';
   await refresh(false);
 });
+
+const selRunRoleEl = document.getElementById('selExtRunRole');
+selRunRoleEl?.addEventListener('change', () => {
+  const extNow = latestData && latestData.extSubagent;
+  if (extNow) {
+    renderRunRoleHint(extNow, extNow.catalog || {});
+  } else {
+    const hintEl = document.getElementById('dshRunRoleHint');
+    if (hintEl) { hintEl.textContent = ''; hintEl.style.display = 'none'; }
+  }
+});
+
+document.getElementById('btnExtAddRole')?.addEventListener('click', () => {
+  openRoleEditor(null);
+});
+
+document.getElementById('btnExtCancelRole')?.addEventListener('click', () => {
+  closeRoleEditor();
+});
+
+document.getElementById('btnExtSaveRole')?.addEventListener('click', async () => {
+  const iconVal = String(document.getElementById('inpExtRoleIcon')?.value || '').trim();
+  const idRaw = String(document.getElementById('inpExtRoleId')?.value || '').trim();
+  const nameVal = String(document.getElementById('inpExtRoleName')?.value || '').trim();
+  const permVal = normalizeRolePerm(document.getElementById('selExtRolePerm')?.value || 'read-only');
+  const modelVal = String(document.getElementById('selExtRoleModel')?.value || '').trim();
+  const promptVal = String(document.getElementById('txtExtRolePrompt')?.value || '');
+  if (!nameVal) { setRoleMsg('⚠️ 请填写角色名称'); return; }
+  const idVal = idRaw
+    ? idRaw.toLowerCase()
+    : (editingRoleIsBuiltin ? editingRoleOriginalId : 'role_' + Date.now().toString(36));
+  if (!/^[a-z0-9._-]{1,48}$/.test(idVal)) {
+    setRoleMsg('⚠️ 角色 ID 只允许小写字母、数字、点、下划线、连字符，且不超过 48 位');
+    return;
+  }
+  const curRoles = getLatestRolePresets();
+  if (curRoles.some(x => x && x.id === idVal && x.id !== editingRoleOriginalId)) {
+    setRoleMsg('⚠️ 角色 ID 已存在：' + idVal);
+    return;
+  }
+  const entry = {
+    id: idVal,
+    name: nameVal,
+    icon: iconVal || '🤖',
+    permissionMode: permVal,
+    modelKey: modelVal,
+    prompt: promptVal,
+    builtin: Boolean(editingRoleIsBuiltin),
+  };
+  let nextRoles;
+  if (editingRoleOriginalId) {
+    nextRoles = curRoles.map(x => (x && x.id === editingRoleOriginalId) ? Object.assign({}, x, entry, { id: idVal }) : x);
+  } else {
+    if (curRoles.length >= 24) { setRoleMsg('⚠️ 角色数量已达上限（24 个）'); return; }
+    nextRoles = curRoles.concat([entry]);
+  }
+  const ok = await saveRolePresets(nextRoles, editingRoleOriginalId ? '已更新角色' : '已新增角色');
+  if (ok) closeRoleEditor();
+});
+
 
 document.getElementById('btnExtSaveDirective')?.addEventListener('click', async () => {
   const v = (document.getElementById('txtExtDirective')?.value || '').trim();

@@ -24,6 +24,7 @@ import {
   computeTimeoutPlan,
   createExtSubagentManager,
   DEFAULT_EXT_SUBAGENT_STATE,
+  DEFAULT_ROLE_PRESETS,
   getConversationToggleState,
   isExtSubagentEffective,
   isRiskOrRateLimitError,
@@ -39,6 +40,9 @@ import {
   resolveDesktopBundleFromPath,
   resolveEffectiveModelTarget,
   sanitizeDshModel,
+  sanitizeRoleId,
+  sanitizeRolePresets,
+  sanitizeRolePrompt,
   setConversationOverride,
   setDraftOverride,
   updateExtSubagentState,
@@ -53,8 +57,8 @@ import {
   parseCodexJsonLine,
   resolveBackendForProvider,
 } from './ext_providers.mjs';
-import { processExtSubagentHook } from '../../hooks/ext_subagent_hook.mjs';
-import { handleMcpJsonRpc } from '../../mcp/dsh_mcp_server.mjs';
+import { buildEnabledSystemInstruction, processExtSubagentHook } from '../../hooks/ext_subagent_hook.mjs';
+import { DSH_MCP_TOOLS, handleMcpJsonRpc } from '../../mcp/dsh_mcp_server.mjs';
 import { translateUiText } from './i18n_dict.mjs';
 import { encodeQrMatrix, renderQrSvg } from './qr_svg.mjs';
 import {
@@ -5110,6 +5114,143 @@ test('Antigravity executable resolution, launcher stale-exe refresh & Linux desk
     });
     assert.equal(sameRes.ok, true);
     assert.equal(sameRes.overrideMismatch, undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('External Subagent custom roles: 5 builtin presets incl. image, immutable builtin deletion, <=24 custom cap, sanitizers & role prompt injection', () => {
+  // 1. 5 built-in roles including image (生图设计员 🎨) and builtin: true
+  assert.equal(DEFAULT_ROLE_PRESETS.length, 5);
+  assert.deepEqual(DEFAULT_ROLE_PRESETS.map(r => r.id), ['research', 'coder', 'debugger', 'tester', 'image']);
+  const img = DEFAULT_ROLE_PRESETS.find(r => r.id === 'image');
+  assert.equal(img.name, '生图设计员');
+  assert.equal(img.icon, '🎨');
+  assert.equal(img.builtin, true);
+  assert.ok(DEFAULT_ROLE_PRESETS.every(r => r.builtin === true));
+
+  // 2. Built-in roles cannot be deleted via sanitizeRolePresets([]), but names/permissions/models/prompts are customizable
+  const onlyBuiltin = sanitizeRolePresets([]);
+  assert.equal(onlyBuiltin.length, 5);
+  assert.equal(onlyBuiltin.find(r => r.id === 'image').name, '生图设计员');
+  const customized = sanitizeRolePresets([
+    { id: 'image', name: '视觉设计师', permissionMode: 'read-only', modelKey: 'magpie::qoder/fast', prompt: '只生成封面图' },
+  ]);
+  const custImg = customized.find(r => r.id === 'image');
+  assert.equal(custImg.builtin, true);
+  assert.equal(custImg.name, '视觉设计师');
+  assert.equal(custImg.permissionMode, 'read-only');
+  assert.equal(custImg.modelKey, 'magpie::qoder/fast');
+  assert.equal(custImg.prompt, '只生成封面图');
+
+  // 3. Custom roles (builtin: false) support add/edit/delete and a <=24 total cap
+  const withCustom = sanitizeRolePresets([
+    { id: 'sec_auditor', name: '安全审计员', icon: '🛡️', permissionMode: 'read-only', modelKey: 'magpie::qoder/fast', prompt: '关注命令注入' },
+  ]);
+  const added = withCustom.find(r => r.id === 'sec_auditor');
+  assert.equal(added.builtin, false);
+  assert.equal(added.name, '安全审计员');
+  assert.equal(added.prompt, '关注命令注入');
+
+  const edited = sanitizeRolePresets([
+    { id: 'sec_auditor', name: '渗透测试员', permissionMode: 'workspace-write', modelKey: '', prompt: '扫描漏洞' },
+  ]);
+  const editRow = edited.find(r => r.id === 'sec_auditor');
+  assert.equal(editRow.name, '渗透测试员');
+  assert.equal(editRow.permissionMode, 'workspace-write');
+  assert.equal(editRow.prompt, '扫描漏洞');
+
+  const deleted = sanitizeRolePresets([]);
+  assert.equal(deleted.some(r => r.id === 'sec_auditor'), false);
+
+  const many = Array.from({ length: 40 }, (_, i) => ({ id: `custom_${i}`, name: `自定义${i}`, permissionMode: 'read-only' }));
+  const capped = sanitizeRolePresets(many);
+  assert.ok(capped.length <= 24, `expected <=24 roles, got ${capped.length}`);
+  assert.equal(capped.length, 24);
+
+  // 4. sanitizeRoleId & sanitizeRolePrompt reject/sanitize control chars & newlines
+  assert.equal(sanitizeRoleId('  My_Role-1.2 '), 'my_role-1.2');
+  assert.equal(sanitizeRoleId('bad role!'), '');
+  assert.equal(sanitizeRoleId('x'.repeat(49)), '');
+  assert.equal(sanitizeRoleId('a\nb'), '');
+  assert.equal(sanitizeRolePrompt('line1\r\nline2\t\u0007end'), 'line1 line2 end');
+  assert.equal(sanitizeRolePrompt('x'.repeat(700)).length, 600);
+
+  // 5. buildSubagentPrompt injects [Role Profile] on first turn only, omitted on resumed sessions
+  const firstTurn = buildSubagentPrompt({
+    task: '生成海报',
+    roleName: '生图设计员',
+    rolePrompt: '专注图片生成',
+    isResumedSession: false,
+  });
+  assert.match(firstTurn, /\[Role\] 生图设计员/);
+  assert.match(firstTurn, /\[Role Profile\] 专注图片生成/);
+  const resumedTurn = buildSubagentPrompt({
+    task: '继续调整尺寸',
+    roleName: '生图设计员',
+    rolePrompt: '专注图片生成',
+    isResumedSession: true,
+  });
+  assert.equal(resumedTurn, '继续调整尺寸');
+  assert.equal(resumedTurn.includes('[Role Profile]'), false);
+});
+
+test('External Subagent dynamic roles: MCP schema role_id enum removed, hook lists custom roles & model binding, preset change re-injects; UI consistency', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-roles-ui-'));
+  try {
+    // 1. DSH_MCP_TOOLS dsh_run role_id no longer has a hardcoded 4-value enum
+    const dshRun = DSH_MCP_TOOLS.find(t => t.name === 'dsh_run');
+    assert.ok(dshRun);
+    const roleIdProp = dshRun.inputSchema?.properties?.role_id;
+    assert.ok(roleIdProp);
+    assert.equal(roleIdProp.type, 'string');
+    assert.equal(roleIdProp.enum, undefined);
+    assert.equal('enum' in roleIdProp, false);
+
+    // 2. buildEnabledSystemInstruction dynamically lists custom roles + model binding guide
+    const sys = buildEnabledSystemInstruction({
+      rolePresets: [
+        ...DEFAULT_ROLE_PRESETS,
+        { id: 'sec_auditor', name: '安全审计员', icon: '🛡️', permissionMode: 'read-only', modelKey: 'magpie::qoder/fast', prompt: '扫描注入', builtin: false },
+      ],
+    });
+    assert.match(sys, /sec_auditor\(安全审计员:magpie::qoder\/fast \+专属指令\)/);
+    assert.match(sys, /image\(生图设计员 \+专属指令\)/);
+    assert.match(sys, /"role_id":"<roleId>"/);
+    assert.match(sys, /research\|coder\|debugger\|tester\|image\|sec_auditor/);
+
+    // 3. processExtSubagentHook re-injects when rolePresets change (hook signature changes)
+    const statePath = join(root, 'ext-subagent-state.json');
+    updateExtSubagentState({ moduleEnabled: true, globalEnabled: true }, statePath);
+    const h1 = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-roles', cwd: root }, { statePath });
+    const sys1 = h1.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.match(sys1, /research\(代码调研员/);
+    assert.ok(sys1.includes('sec_auditor(') === false);
+
+    // Same signature -> no re-injection
+    const h2 = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-roles', cwd: root }, { statePath });
+    assert.equal(h2.injectSteps, undefined);
+
+    // Change rolePresets -> next signature differs -> re-injected with custom role
+    updateExtSubagentState({
+      rolePresets: [
+        ...DEFAULT_ROLE_PRESETS,
+        { id: 'writer', name: '文档撰写员', icon: '✍️', permissionMode: 'workspace-write', modelKey: 'magpie::qoder/fast', prompt: '写文档', builtin: false },
+      ],
+    }, statePath);
+    const h3 = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-roles', cwd: root }, { statePath });
+    const sys3 = h3.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.match(sys3, /writer\(文档撰写员:magpie::qoder\/fast \+专属指令\)/);
+
+    // 4. Frontend consistency: sidebar script parses cleanly; UI & injector expose role editor controls
+    assert.doesNotThrow(() => new Function(createSidebarScript()));
+    const html = createSidebarHtml();
+    assert.ok(html.includes('id="btnExtAddRole"'));
+    assert.ok(html.includes('id="dshRoleEditor"'));
+    assert.ok(html.includes('id="txtExtRolePrompt"'));
+    const injectorSrc = readFileSync(new URL('./injector.mjs', import.meta.url), 'utf8');
+    assert.ok(injectorSrc.includes('#dshRoleSel'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

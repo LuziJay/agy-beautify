@@ -30,7 +30,7 @@ async function buildCurlProxyArgs() {
   return [];
 }
 
-export const DEFAULT_REPO_OWNER = 'hongyanmo';
+export const DEFAULT_REPO_OWNER = 'LuziJay';
 export const DEFAULT_REPO_NAME = 'agy-beautify';
 const MAX_ZIP_BYTES = 25 * 1024 * 1024;
 const PAYLOAD_ITEMS = ['plugin.json', 'hooks.json', 'hooks', 'mcp_config.json', 'mcp', 'README.md', 'README_EN.md', 'LICENSE', 'assets', 'skills', 'sidecars'];

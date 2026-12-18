@@ -5091,7 +5091,7 @@ function pageInstallBeautifyRuntime(
       ext.orchestrationMode, ext.autoSessionReuse, ext.warmSessions, ext.convStats,
       ext.permissionMode, ext.maxConcurrent, ext.cooldownSec, ext.circuitBreakers,
       runCnt, det.installed, det.desktopFreeModelCount, det.mode, ext.codexDetected?.installed, ext.lastPing,
-      dshDrawerPinned, dshDrawerModelFilter, dshDrawerResumeSid, dshDrawerRoleId,
+      dshDrawerPinned, dshDrawerModelFilter, dshDrawerResumeSid, dshDrawerRoleId, JSON.stringify(ext.rolePresets || []),
       cat.totalCount, jobs.slice(0, 6),
       mon?.main?.totalTokens, mon?.main?.directToolCount, mon?.main?.dshDispatchCount,
       mon?.dsh?.runs, mon?.dsh?.totalTokens, mon?.timeline?.length,
@@ -5167,6 +5167,7 @@ function pageInstallBeautifyRuntime(
           : `✓ 已连 DSH (${det.desktopFreeModelCount || 0} 免费 / ${det.desktopModelCount || 0} 模型)${convHitLabel}`);
 
     const modeKey = perm === 'danger-full-access' ? 'auto' : (perm === 'workspace-write' ? 'code' : 'research');
+    const rolePresets = Array.isArray(ext.rolePresets) ? ext.rolePresets : []; if (dshDrawerRoleId && !rolePresets.some(r => r && r.id === dshDrawerRoleId)) dshDrawerRoleId = ''; const shortMk = k => { const raw = String(k || '').trim(); const i = raw.indexOf('::'); return i > 0 ? raw.slice(i + 2) : raw; }; const roleOptsHtml = [`<option value=""${dshDrawerRoleId ? '' : ' selected'}>🎭 通用子代理（跟随上方模型）</option>`, ...rolePresets.filter(r => r && r.id).map(r => { const mk = shortMk(r.modelKey); const lbl = `${r.icon ? r.icon + ' ' : ''}${r.name || r.id}${mk ? ' · ' + mk : ''}`; return `<option value="${escHtml(r.id)}"${r.id === dshDrawerRoleId ? ' selected' : ''}>${escHtml(lbl)}</option>`; })].join('');
     const recipeBtnsHtml = DSH_RECIPES.map(r =>
       `<button type="button" class="chip" data-dsh-recipe="${escHtml(r.id)}" title="自动切好对应权限并把编排模板填入对话框">${escHtml(r.label)}</button>`,
     ).join('');
@@ -5249,6 +5250,7 @@ function pageInstallBeautifyRuntime(
         </div>
         <select id="dshModelSel" class="sel">${modelOptsHtml}</select>
       </div>
+      <div class="row-bar"><span class="model-lbl">角色</span><select id="dshRoleSel" class="sel">${roleOptsHtml}</select></div>
 
       <div class="row-bar">
         <span class="model-lbl">工作模式</span>
@@ -5300,6 +5302,8 @@ function pageInstallBeautifyRuntime(
     }
     const sel = bodyEl.querySelector('#dshModelSel');
     if (sel) sel.onchange = () => invokeSidecar({ action: 'extSubagentSetPolicy', conversationId: convId, modelKey: sel.value, routingPolicy: 'user-locked' });
+    const selRo = bodyEl.querySelector('#dshRoleSel');
+    if (selRo) selRo.onchange = () => { dshDrawerRoleId = selRo.value; lastDshDrawerBodySig = ''; updateDshDrawerDynamicBody(); };
     for (const mb of bodyEl.querySelectorAll('[data-dsh-mode]')) {
       mb.onclick = () => {
         const m = mb.dataset.dshMode;

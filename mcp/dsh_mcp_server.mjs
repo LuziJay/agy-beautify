@@ -44,8 +44,7 @@ export const DSH_MCP_TOOLS = [
         },
         role_id: {
           type: 'string',
-          enum: ['research', 'coder', 'debugger', 'tester'],
-          description: 'Optional built-in role preset ID (inherits user-configured role model & permission if no explicit model is passed).',
+          description: 'Optional role preset ID. Built-in roles: research, coder, debugger, tester, image; also accepts any user-defined custom role ID from dsh_info rolePresets (inherits that role\'s bound model, permission, and role prompt if no explicit model is passed).',
         },
         model_key: {
           type: 'string',
@@ -277,7 +276,15 @@ export async function executeDshMcpTool(name, args = {}, { configDir = getExtSub
       autoSessionReuse: snap.autoSessionReuse !== false,
       customDirective: snap.customDirective || '',
       allowedModels: allowedDetails,
-      rolePresets: snap.rolePresets,
+      rolePresets: (snap.rolePresets || []).map(r => ({
+        id: r.id,
+        name: r.name,
+        icon: r.icon,
+        permissionMode: r.permissionMode,
+        modelKey: r.modelKey || '',
+        builtin: Boolean(r.builtin),
+        prompt: String(r.prompt || '').slice(0, 200),
+      })),
       warmSessions: snap.warmSessions || [],
       cacheStats: {
         convInputCacheHitPct: snap.convStats?.cacheHitPct || 0,

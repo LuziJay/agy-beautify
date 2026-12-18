@@ -202,8 +202,32 @@ export function createSidebarHtml() {
     }
     .dsh-select:focus { border-color: var(--agy-accent); }
     .dsh-role-row {
-      display: grid; grid-template-columns: 96px 1fr; gap: 6px; align-items: center;
+      display: grid; grid-template-columns: minmax(0,130px) minmax(0,1fr) auto; gap: 6px; align-items: center;
       margin-bottom: 6px;
+    }
+    .dsh-role-name { font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dsh-role-tag {
+      display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 999px; vertical-align: middle;
+      font-size: 9.5px; font-weight: 700; border: 1px solid var(--agy-border);
+      background: var(--agy-card-alt); color: var(--agy-text-muted);
+    }
+    .dsh-role-tag.ok { color: #34d399; border-color: rgba(52,211,153,0.45); }
+    .dsh-role-tag.warn { color: #fbbf24; border-color: rgba(251,191,36,0.45); }
+    .dsh-role-tag.err { color: #f87171; border-color: rgba(248,113,113,0.45); }
+    .dsh-role-acts { display: inline-flex; gap: 4px; align-items: center; }
+    .dsh-role-acts .btn { padding: 4px 7px; font-size: 10.5px; }
+    .dsh-role-tools { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    .dsh-role-editor {
+      display: none; flex-direction: column; gap: 6px;
+      margin-top: 8px; padding: 8px 9px; border-radius: 10px;
+      background: var(--agy-card-alt); border: 1px solid var(--agy-border);
+    }
+    .dsh-role-editor.show { display: flex; }
+    .dsh-role-editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .dsh-role-editor textarea {
+      width: 100%; border: 1px solid var(--agy-border); background: var(--agy-input-bg);
+      color: var(--agy-text); border-radius: 8px; padding: 6px 8px; font-size: 11px;
+      font-family: inherit; resize: vertical; outline: none;
     }
     .dsh-breaker {
       display: none; padding: 8px 10px; border-radius: 10px; margin-top: 8px;
@@ -1181,6 +1205,7 @@ export function createSidebarHtml() {
               </select>
             </div>
             <select id="selExtRunModel" class="dsh-select" style="margin-bottom:6px;"></select>
+            <div id="dshRunRoleHint" class="sub-txt" style="display:none;margin-bottom:6px;line-height:1.4;"></div>
             <div id="dshResumeTagRow" style="display:none;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;padding:4px 7px;border-radius:7px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.34);font-size:10.5px;">
               <span id="dshResumeTagTxt">续接会话：</span>
               <button id="btnExtClearResume" type="button" class="btn" style="padding:2px 6px;font-size:10px;">改为新建</button>
@@ -1199,6 +1224,26 @@ export function createSidebarHtml() {
               <span id="dshDirectiveMsg" class="sub-txt"></span>
             </div>
             <div id="dshRoleGrid" style="margin-top:8px;"></div>
+            <div id="dshRoleTools" class="dsh-role-tools"><button id="btnExtAddRole" type="button" class="btn">➕ 添加自定义角色</button><span id="dshRoleMsg" class="sub-txt"></span></div>
+            <div id="dshRoleEditor" class="dsh-role-editor">
+              <div id="dshRoleEditorTitle" style="font-size:11px;font-weight:700;margin-bottom:6px;">新增自定义角色</div>
+              <div class="dsh-role-editor-grid">
+                <input id="inpExtRoleIcon" type="text" maxlength="6" placeholder="图标，如 🎨" />
+                <input id="inpExtRoleId" type="text" maxlength="48" placeholder="英文 ID，如 image_art" />
+                <input id="inpExtRoleName" type="text" maxlength="24" placeholder="名称" />
+                <select id="selExtRolePerm" class="dsh-select">
+                  <option value="read-only">🔒 只读</option>
+                  <option value="workspace-write">📁 可写</option>
+                  <option value="danger-full-access">⚡ 自动</option>
+                </select>
+              </div>
+              <select id="selExtRoleModel" class="dsh-select"></select>
+              <textarea id="txtExtRolePrompt" rows="2" placeholder="可选：该角色专属提示词（每次派发首轮自动注入，<=600字）..."></textarea>
+              <div class="row-actions">
+                <button id="btnExtSaveRole" type="button" class="btn primary">保存角色</button>
+                <button id="btnExtCancelRole" type="button" class="btn">取消</button>
+              </div>
+            </div>
           </details>
 
           <details class="advanced" style="margin-top:8px;">
