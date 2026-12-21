@@ -1047,7 +1047,7 @@ export function createSidebarHtml() {
               <input id="inpApiConnKey" type="password" placeholder="API Key（0600 独立保存，本地 Ollama 可留空）" autocomplete="off" />
               <select id="selApiEffort" class="dsh-select" style="width:92px;">
                 <option value="">推理：默认</option>
-                <option value="none">none (关)</option>
+                <option value="none">none</option>
                 <option value="low">low</option>
                 <option value="medium">medium</option>
                 <option value="high">high</option>
@@ -1228,10 +1228,14 @@ export function createSidebarHtml() {
             </div>
             <div class="toggle-row" style="margin-top:8px;">
               <div>
-                <div class="toggle-title">🎨 强制锁定生图渠道（禁用内置生图）</div>
-                <div class="toggle-sub">勾选后自动注入约束：生图/仿图/改图必派「生图设计员 (image)」渠道，禁调内置 image-generator；默认不全局强制</div>
+                <div class="toggle-title">🎨 生图渠道模式</div>
+                <div class="toggle-sub">默认不锁定；外部子代理锁定生图/改图必派生图设计员 (image)；Gemini 网页端锁定必派内置浏览器子代理操作 Gemini 网页生图</div>
               </div>
-              <input id="chkExtLockImageRole" type="checkbox" />
+              <select id="selExtImageChannelMode" class="dsh-select">
+                <option value="default">默认（不锁定）</option>
+                <option value="dsh-image">🎨 锁定外部子代理（Codex / 生图设计员）</option>
+                <option value="gemini-web">🌐 锁定 Gemini 网页端（内置浏览器子代理）</option>
+              </select>
             </div>
             <div id="dshRoleGrid" style="margin-top:8px;"></div>
             <div id="dshRoleTools" class="dsh-role-tools"><button id="btnExtAddRole" type="button" class="btn">➕ 添加自定义角色</button><span id="dshRoleMsg" class="sub-txt"></span></div>

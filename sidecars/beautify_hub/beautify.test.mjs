@@ -5388,11 +5388,118 @@ test('lockImageRole model resolution: forces image role bound modelKey when lock
   assert.equal(unlocked.enforcedFallback, false);
 });
 
-test('lockImageRole UI presence: sidebar html/script expose chkExtLockImageRole control and script parses cleanly', () => {
+test('imageChannelMode defaults, sanitization & legacy lockImageRole compatibility', () => {
+  // 1. Settings defaults
+  assert.equal(DEFAULT_SETTINGS.extSubagentImageChannelMode, 'default');
+  assert.equal(DEFAULT_SETTINGS.extSubagentLockImageRole, false);
+  assert.equal(sanitizeSettings({}).extSubagentImageChannelMode, 'default');
+  assert.equal(sanitizeSettings({}).extSubagentLockImageRole, false);
+  assert.equal(sanitizeSettings({ extSubagentImageChannelMode: 'gemini-web' }).extSubagentLockImageRole, false);
+  assert.equal(sanitizeSettings({ extSubagentImageChannelMode: 'dsh-image' }).extSubagentLockImageRole, true);
+  assert.equal(sanitizeSettings({ extSubagentImageChannelMode: 'invalid' }).extSubagentImageChannelMode, 'default');
+
+  // 2. Legacy extSubagentLockImageRole: true auto-migrates to dsh-image; explicit mode wins
+  const legacyTrue = sanitizeSettings({ extSubagentLockImageRole: true });
+  assert.equal(legacyTrue.extSubagentImageChannelMode, 'dsh-image');
+  assert.equal(legacyTrue.extSubagentLockImageRole, true);
+  const explicitGemini = sanitizeSettings({ extSubagentLockImageRole: true, extSubagentImageChannelMode: 'gemini-web' });
+  assert.equal(explicitGemini.extSubagentImageChannelMode, 'gemini-web');
+  assert.equal(explicitGemini.extSubagentLockImageRole, false);
+  const invalidWithLegacy = sanitizeSettings({ extSubagentImageChannelMode: 'bogus', extSubagentLockImageRole: true });
+  assert.equal(invalidWithLegacy.extSubagentImageChannelMode, 'dsh-image');
+  assert.equal(invalidWithLegacy.extSubagentLockImageRole, true);
+
+  // 3. State sanitizer & updateExtSubagentState (including legacy lockImageRole migration)
+  const stDef = sanitizeExtSubagentState({});
+  assert.equal(stDef.imageChannelMode, 'default');
+  assert.equal(stDef.lockImageRole, false);
+  const stLegacy = sanitizeExtSubagentState({ lockImageRole: true });
+  assert.equal(stLegacy.imageChannelMode, 'dsh-image');
+  assert.equal(stLegacy.lockImageRole, true);
+  const stExplicit = sanitizeExtSubagentState({ imageChannelMode: 'gemini-web', lockImageRole: true });
+  assert.equal(stExplicit.imageChannelMode, 'gemini-web');
+  assert.equal(stExplicit.lockImageRole, false);
+  const stInvalid = sanitizeExtSubagentState({ imageChannelMode: 'weird' });
+  assert.equal(stInvalid.imageChannelMode, 'default');
+  assert.equal(stInvalid.lockImageRole, false);
+
+  const root = mkdtempSync(join(tmpdir(), 'agy-img-mode-state-'));
+  try {
+    const statePath = join(root, 'ext-subagent-state.json');
+    updateExtSubagentState({ lockImageRole: true }, statePath);
+    const sLegacy = readExtSubagentState(statePath);
+    assert.equal(sLegacy.imageChannelMode, 'dsh-image');
+    assert.equal(sLegacy.lockImageRole, true);
+    updateExtSubagentState({ lockImageRole: false }, statePath);
+    const sOff = readExtSubagentState(statePath);
+    assert.equal(sOff.imageChannelMode, 'default');
+    assert.equal(sOff.lockImageRole, false);
+    updateExtSubagentState({ imageChannelMode: 'gemini-web' }, statePath);
+    const sGem = readExtSubagentState(statePath);
+    assert.equal(sGem.imageChannelMode, 'gemini-web');
+    assert.equal(sGem.lockImageRole, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('gemini-web imageChannelMode hook injection & default <-> dsh-image <-> gemini-web signature toggle', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-gemini-web-hook-'));
+  try {
+    const statePath = join(root, 'ext-subagent-state.json');
+    const boundPresets = sanitizeRolePresets([
+      ...DEFAULT_ROLE_PRESETS,
+      { id: 'image', name: '生图设计员', icon: '🎨', permissionMode: 'workspace-write', modelKey: 'codex-cli::gpt-6.3-astra', prompt: '生成图片' },
+    ]);
+    updateExtSubagentState({ moduleEnabled: true, globalEnabled: true, imageChannelMode: 'gemini-web', rolePresets: boundPresets }, statePath);
+    const hGem = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-img-modes', cwd: root }, { statePath });
+    const sysGem = hGem.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.ok(sysGem.includes('Image Generation Lock (GEMINI-WEB ACTIVE)'));
+    assert.ok(sysGem.includes('https://gemini.google.com/app'));
+    assert.ok(sysGem.includes('browser_sandbox/uploads'));
+    assert.ok(sysGem.includes('TypeName="browser"'));
+    assert.ok(sysGem.includes('Model="flash"'));
+    assert.equal(sysGem.includes('Image Generation Lock (ACTIVE)'), false);
+
+    // Same mode -> no duplicate injection
+    const hGemDup = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-img-modes', cwd: root }, { statePath });
+    assert.equal(hGemDup.injectSteps, undefined);
+
+    // Switch gemini-web -> dsh-image -> flips signature & injects ACTIVE lock note
+    updateExtSubagentState({ imageChannelMode: 'dsh-image' }, statePath);
+    const hDsh = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-img-modes', cwd: root }, { statePath });
+    const sysDsh = hDsh.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.ok(sysDsh.includes('Image Generation Lock (ACTIVE)'));
+    assert.ok(sysDsh.includes('role_id="image"'));
+    assert.equal(sysDsh.includes('GEMINI-WEB ACTIVE'), false);
+
+    // Switch dsh-image -> default -> flips signature & omits lock notes
+    updateExtSubagentState({ imageChannelMode: 'default' }, statePath);
+    const hDef = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-img-modes', cwd: root }, { statePath });
+    const sysDef = hDef.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.equal(sysDef.includes('Image Generation Lock'), false);
+    assert.equal(sysDef.includes('image-generator'), false);
+
+    // Switch default -> gemini-web again -> flips signature & re-injects GEMINI-WEB SOP
+    updateExtSubagentState({ imageChannelMode: 'gemini-web' }, statePath);
+    const hBack = processExtSubagentHook({ hookEventName: 'PreInvocation', conversationId: 'conv-img-modes', cwd: root }, { statePath });
+    const sysBack = hBack.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.ok(sysBack.includes('Image Generation Lock (GEMINI-WEB ACTIVE)'));
+    assert.ok(sysBack.includes('https://gemini.google.com/app'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('imageChannelMode UI presence: sidebar html/script expose selExtImageChannelMode and script parses cleanly', () => {
   const html = createSidebarHtml();
-  assert.ok(html.includes('id="chkExtLockImageRole"'));
+  assert.ok(html.includes('id="selExtImageChannelMode"'));
+  assert.ok(html.includes('value="default"'));
+  assert.ok(html.includes('value="dsh-image"'));
+  assert.ok(html.includes('value="gemini-web"'));
   const script = createSidebarScript();
-  assert.ok(script.includes('chkExtLockImageRole'));
+  assert.ok(script.includes('selExtImageChannelMode'));
+  assert.ok(script.includes('extSubagentImageChannelMode'));
   assert.ok(script.includes('extSubagentLockImageRole'));
   assert.doesNotThrow(() => new Function(script));
 });

@@ -310,6 +310,7 @@ export const DEFAULT_SETTINGS = {
   extSubagentPermissionMode: 'read-only', // 'read-only' | 'workspace-write' | 'danger-full-access'
   extSubagentOrchestrationMode: 'balanced', // 'balanced' | 'aggressive' | 'manual'
   extSubagentAutoReuseSession: true,
+  extSubagentImageChannelMode: 'default', // 'default' | 'dsh-image' | 'gemini-web'
   extSubagentLockImageRole: false,
   extSubagentCustomDirective: '',
   extSubagentTimeoutSec: 360,
@@ -1010,6 +1011,10 @@ export function sanitizeSettings(raw) {
     legacyGlass ? DEFAULT_SETTINGS.glassStyle : 'solid',
   );
   // Gracefully migrate removed legacy presets / wallpapers
+  const legacyLockImageRole = bool('extSubagentLockImageRole', DEFAULT_SETTINGS.extSubagentLockImageRole);
+  const imageChannelMode = ['default', 'dsh-image', 'gemini-web'].includes(obj.extSubagentImageChannelMode)
+    ? obj.extSubagentImageChannelMode
+    : (legacyLockImageRole ? 'dsh-image' : 'default');
   let wpId = typeof obj.wallpaperId === 'string' ? obj.wallpaperId : DEFAULT_SETTINGS.wallpaperId;
   if (wpId === 'gta6' || wpId === 'pixel-art-gameboy') wpId = DEFAULT_SETTINGS.wallpaperId;
   let preset = typeof obj.activePreset === 'string' ? obj.activePreset : DEFAULT_SETTINGS.activePreset;
@@ -1117,7 +1122,8 @@ export function sanitizeSettings(raw) {
     extSubagentPermissionMode: oneOf(obj.extSubagentPermissionMode, ['read-only', 'workspace-write', 'danger-full-access'], DEFAULT_SETTINGS.extSubagentPermissionMode),
     extSubagentOrchestrationMode: oneOf(obj.extSubagentOrchestrationMode, ['balanced', 'aggressive', 'manual'], DEFAULT_SETTINGS.extSubagentOrchestrationMode),
     extSubagentAutoReuseSession: bool('extSubagentAutoReuseSession', DEFAULT_SETTINGS.extSubagentAutoReuseSession),
-    extSubagentLockImageRole: bool('extSubagentLockImageRole', DEFAULT_SETTINGS.extSubagentLockImageRole),
+    extSubagentImageChannelMode: imageChannelMode,
+    extSubagentLockImageRole: imageChannelMode === 'dsh-image',
     extSubagentCustomDirective: typeof obj.extSubagentCustomDirective === 'string'
       ? obj.extSubagentCustomDirective.trim().slice(0, 400)
       : DEFAULT_SETTINGS.extSubagentCustomDirective,

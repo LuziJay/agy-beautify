@@ -1686,8 +1686,13 @@ function renderExtSubagent(data) {
 
   const chkAutoReuse = document.getElementById('chkExtAutoReuse');
   if (chkAutoReuse) chkAutoReuse.checked = ext.autoSessionReuse !== false;
-  const chkLockImageRole = document.getElementById('chkExtLockImageRole');
-  if (chkLockImageRole) chkLockImageRole.checked = ext.lockImageRole === true;
+  const selImageChannelMode = document.getElementById('selExtImageChannelMode');
+  if (selImageChannelMode) {
+    const mode = ['default', 'dsh-image', 'gemini-web'].includes(ext.imageChannelMode)
+      ? ext.imageChannelMode
+      : (ext.lockImageRole === true ? 'dsh-image' : 'default');
+    selImageChannelMode.value = mode;
+  }
   const warmTxt = document.getElementById('dshWarmSessionsTxt');
   const warmList = Array.isArray(ext.warmSessions) ? ext.warmSessions : [];
   if (warmTxt) {
@@ -3134,8 +3139,8 @@ document.getElementById('chkExtAutoReuse')?.addEventListener('change', async ev 
   await refresh(false);
 });
 
-document.getElementById('chkExtLockImageRole')?.addEventListener('change', async (ev) => {
-  await post('/api/ext-subagent/config', { extSubagentLockImageRole: Boolean(ev.target.checked), conversationId: getExtConvId() });
+document.getElementById('selExtImageChannelMode')?.addEventListener('change', async (ev) => {
+  await post('/api/ext-subagent/config', { extSubagentImageChannelMode: ev.target.value, extSubagentLockImageRole: ev.target.value === 'dsh-image', conversationId: getExtConvId() });
   lastExtSubagentSig = '';
   await refresh(false);
 });

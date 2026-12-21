@@ -145,6 +145,7 @@ export const DEFAULT_EXT_SUBAGENT_STATE = {
   modelRoutingPolicy: 'orchestrator-free',
   orchestrationMode: 'balanced',
   autoSessionReuse: true,
+  imageChannelMode: 'default',
   lockImageRole: false,
   customDirective: '',
   allowedModels: [],
@@ -427,6 +428,13 @@ function writeJsonAtomic(filePath, data, mode = 0o644) {
   }
 }
 
+export const IMAGE_CHANNEL_MODES = ['default', 'dsh-image', 'gemini-web'];
+
+export function sanitizeImageChannelMode(rawMode, legacyLock = false) {
+  if (IMAGE_CHANNEL_MODES.includes(rawMode)) return rawMode;
+  return legacyLock === true ? 'dsh-image' : 'default';
+}
+
 export function sanitizeExtSubagentState(raw) {
   const obj = raw && typeof raw === 'object' ? raw : {};
   const overrides = {};
@@ -496,6 +504,7 @@ export function sanitizeExtSubagentState(raw) {
       };
     }
   }
+  const imageChannelMode = sanitizeImageChannelMode(obj.imageChannelMode, obj.lockImageRole === true);
   return {
     version: 2,
     moduleEnabled: Boolean(obj.moduleEnabled),
@@ -514,7 +523,8 @@ export function sanitizeExtSubagentState(raw) {
     modelRoutingPolicy: sanitizeRoutingPolicy(obj.modelRoutingPolicy, 'orchestrator-free'),
     orchestrationMode: sanitizeOrchestrationMode(obj.orchestrationMode, 'balanced'),
     autoSessionReuse: obj.autoSessionReuse !== false,
-    lockImageRole: obj.lockImageRole === true,
+    imageChannelMode,
+    lockImageRole: imageChannelMode === 'dsh-image',
     customDirective: typeof obj.customDirective === 'string' ? obj.customDirective.trim().slice(0, 400) : '',
     allowedModels,
     rolePresets: sanitizeRolePresets(obj.rolePresets),
@@ -602,15 +612,24 @@ export function mutateExtSubagentState(mutator, statePath = getExtSubagentStateP
 
 export function updateExtSubagentState(patch, statePath = getExtSubagentStatePath()) {
   const p = patch && typeof patch === 'object' ? patch : {};
-  return mutateExtSubagentState(cur => ({
-    ...cur,
-    ...p,
-    sessionOverrides: p.sessionOverrides ? { ...p.sessionOverrides } : cur.sessionOverrides,
-    conversations: p.conversations ? { ...p.conversations } : cur.conversations,
-    allowedModels: Array.isArray(p.allowedModels) ? [...p.allowedModels] : cur.allowedModels,
-    rolePresets: Array.isArray(p.rolePresets) ? p.rolePresets : cur.rolePresets,
-    lockImageRole: typeof p.lockImageRole === 'boolean' ? p.lockImageRole : cur.lockImageRole === true,
-  }), statePath);
+  return mutateExtSubagentState(cur => {
+    const hasMode = p.imageChannelMode !== undefined;
+    const hasLock = typeof p.lockImageRole === 'boolean';
+    const curMode = sanitizeImageChannelMode(cur.imageChannelMode, cur.lockImageRole === true);
+    const nextMode = hasMode
+      ? sanitizeImageChannelMode(p.imageChannelMode, false)
+      : (hasLock ? (p.lockImageRole ? 'dsh-image' : 'default') : curMode);
+    return {
+      ...cur,
+      ...p,
+      sessionOverrides: p.sessionOverrides ? { ...p.sessionOverrides } : cur.sessionOverrides,
+      conversations: p.conversations ? { ...p.conversations } : cur.conversations,
+      allowedModels: Array.isArray(p.allowedModels) ? [...p.allowedModels] : cur.allowedModels,
+      rolePresets: Array.isArray(p.rolePresets) ? p.rolePresets : cur.rolePresets,
+      imageChannelMode: nextMode,
+      lockImageRole: nextMode === 'dsh-image',
+    };
+  }, statePath);
 }
 
 export function getFreshDraftOverride(state, now = Date.now()) {
@@ -1262,7 +1281,7 @@ export function resolveEffectiveModelTarget({
   // Apply role preset model if roleId matched and caller didn't explicitly pick a model
   const matchedRole = roleId ? (state?.rolePresets || []).find(r => r.id === roleId || r.name === roleId) : null;
   // Enforce locked image role channel before any panel/model override
-  if (state?.lockImageRole === true && !fromPanel && matchedRole?.id === 'image' && matchedRole?.modelKey) {
+  if ((state?.imageChannelMode === 'dsh-image' || state?.lockImageRole === true) && !fromPanel && matchedRole?.id === 'image' && matchedRole?.modelKey) {
     const sp = splitModelKey(matchedRole.modelKey);
     if (sp.provider && sp.model) {
       return {
@@ -1954,7 +1973,16 @@ export function createExtSubagentManager({
       if (typeof s.extSubagentPermissionMode === 'string' && cur.permissionMode !== s.extSubagentPermissionMode) patch.permissionMode = s.extSubagentPermissionMode;
       if (typeof s.extSubagentOrchestrationMode === 'string' && cur.orchestrationMode !== s.extSubagentOrchestrationMode) patch.orchestrationMode = s.extSubagentOrchestrationMode;
       if (typeof s.extSubagentAutoReuseSession === 'boolean' && cur.autoSessionReuse !== s.extSubagentAutoReuseSession) patch.autoSessionReuse = s.extSubagentAutoReuseSession;
-      if (typeof s.extSubagentLockImageRole === 'boolean' && cur.lockImageRole !== s.extSubagentLockImageRole) patch.lockImageRole = s.extSubagentLockImageRole;
+      const nextSyncImageMode = IMAGE_CHANNEL_MODES.includes(s.extSubagentImageChannelMode)
+        ? s.extSubagentImageChannelMode
+        : (typeof s.extSubagentLockImageRole === 'boolean' ? (s.extSubagentLockImageRole ? 'dsh-image' : 'default') : null);
+      if (nextSyncImageMode && (cur.imageChannelMode !== nextSyncImageMode || (cur.lockImageRole === true) !== (nextSyncImageMode === 'dsh-image'))) {
+        patch.imageChannelMode = nextSyncImageMode;
+        patch.lockImageRole = nextSyncImageMode === 'dsh-image';
+      } else if (nextSyncImageMode === null && typeof s.extSubagentLockImageRole === 'boolean' && (cur.lockImageRole === true) !== s.extSubagentLockImageRole) {
+        patch.imageChannelMode = s.extSubagentLockImageRole ? 'dsh-image' : 'default';
+        patch.lockImageRole = s.extSubagentLockImageRole;
+      }
       if (typeof s.extSubagentCustomDirective === 'string' && cur.customDirective !== s.extSubagentCustomDirective) patch.customDirective = s.extSubagentCustomDirective;
       if (Number.isFinite(Number(s.extSubagentTimeoutSec)) && cur.timeoutSec !== Math.round(Number(s.extSubagentTimeoutSec))) patch.timeoutSec = Math.round(Number(s.extSubagentTimeoutSec));
       if (Number.isFinite(Number(s.extSubagentMaxConcurrent)) && cur.maxConcurrent !== Math.round(Number(s.extSubagentMaxConcurrent))) patch.maxConcurrent = Math.round(Number(s.extSubagentMaxConcurrent));
@@ -3378,6 +3406,7 @@ export function createExtSubagentManager({
       modelRoutingPolicy: state.modelRoutingPolicy,
       orchestrationMode: state.orchestrationMode,
       autoSessionReuse: state.autoSessionReuse !== false,
+      imageChannelMode: state.imageChannelMode || (state.lockImageRole === true ? 'dsh-image' : 'default'),
       lockImageRole: state.lockImageRole === true,
       customDirective: state.customDirective || '',
       allowedModels: state.allowedModels,

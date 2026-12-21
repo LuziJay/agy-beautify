@@ -1442,7 +1442,21 @@ function handleInvoke(payload = {}) {
     if (typeof payload.routingPolicy === 'string') patch.extSubagentRoutingPolicy = payload.routingPolicy;
     if (typeof payload.orchestrationMode === 'string') patch.extSubagentOrchestrationMode = payload.orchestrationMode;
     if (typeof payload.autoSessionReuse === 'boolean') patch.extSubagentAutoReuseSession = payload.autoSessionReuse;
-    if (typeof payload.lockImageRole === 'boolean') patch.extSubagentLockImageRole = payload.lockImageRole;
+    const reqImageChannelMode = payload.imageChannelMode !== undefined ? payload.imageChannelMode : payload.extSubagentImageChannelMode;
+    if (reqImageChannelMode !== undefined) {
+      const legacyMode = typeof payload.lockImageRole === 'boolean'
+        ? payload.lockImageRole
+        : (typeof payload.extSubagentLockImageRole === 'boolean' ? payload.extSubagentLockImageRole : false);
+      const mode = ['default', 'dsh-image', 'gemini-web'].includes(reqImageChannelMode)
+        ? reqImageChannelMode
+        : (legacyMode ? 'dsh-image' : 'default');
+      patch.extSubagentImageChannelMode = mode;
+      patch.extSubagentLockImageRole = mode === 'dsh-image';
+    } else if (typeof payload.lockImageRole === 'boolean' || typeof payload.extSubagentLockImageRole === 'boolean') {
+      const legacyBool = typeof payload.lockImageRole === 'boolean' ? payload.lockImageRole : payload.extSubagentLockImageRole;
+      patch.extSubagentImageChannelMode = legacyBool ? 'dsh-image' : 'default';
+      patch.extSubagentLockImageRole = legacyBool;
+    }
     if (typeof payload.customDirective === 'string') patch.extSubagentCustomDirective = payload.customDirective;
     if (typeof payload.authMode === 'string') patch.extSubagentAuthMode = payload.authMode;
     if (typeof payload.dshCliPath === 'string') patch.extSubagentDshPath = payload.dshCliPath.trim();
@@ -1993,7 +2007,21 @@ if (isMain) {
       if (typeof data?.extSubagentRoutingPolicy === 'string') patch.extSubagentRoutingPolicy = data.extSubagentRoutingPolicy;
       if (typeof data?.extSubagentOrchestrationMode === 'string') patch.extSubagentOrchestrationMode = data.extSubagentOrchestrationMode;
       if (typeof data?.extSubagentAutoReuseSession === 'boolean') patch.extSubagentAutoReuseSession = data.extSubagentAutoReuseSession;
-      if (typeof data?.extSubagentLockImageRole === 'boolean') patch.extSubagentLockImageRole = data.extSubagentLockImageRole;
+      const cfgImageChannelMode = data?.imageChannelMode !== undefined ? data.imageChannelMode : data?.extSubagentImageChannelMode;
+      if (cfgImageChannelMode !== undefined) {
+        const legacyMode = typeof data?.lockImageRole === 'boolean'
+          ? data.lockImageRole
+          : (typeof data?.extSubagentLockImageRole === 'boolean' ? data.extSubagentLockImageRole : false);
+        const mode = ['default', 'dsh-image', 'gemini-web'].includes(cfgImageChannelMode)
+          ? cfgImageChannelMode
+          : (legacyMode ? 'dsh-image' : 'default');
+        patch.extSubagentImageChannelMode = mode;
+        patch.extSubagentLockImageRole = mode === 'dsh-image';
+      } else if (typeof data?.extSubagentLockImageRole === 'boolean' || typeof data?.lockImageRole === 'boolean') {
+        const legacyBool = typeof data?.lockImageRole === 'boolean' ? data.lockImageRole : data.extSubagentLockImageRole;
+        patch.extSubagentImageChannelMode = legacyBool ? 'dsh-image' : 'default';
+        patch.extSubagentLockImageRole = legacyBool;
+      }
       if (typeof data?.extSubagentCustomDirective === 'string') patch.extSubagentCustomDirective = data.extSubagentCustomDirective;
       if (Array.isArray(data?.extSubagentAllowedModels)) patch.extSubagentAllowedModels = data.extSubagentAllowedModels;
       if (Array.isArray(data?.extSubagentRolePresets)) patch.extSubagentRolePresets = data.extSubagentRolePresets;

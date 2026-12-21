@@ -31,6 +31,7 @@ export function buildEnabledSystemInstruction({
   orchestrationMode = 'balanced',
   autoSessionReuse = true,
   lockImageRole = false,
+  imageChannelMode = undefined,
   customDirective = '',
   allowedModels = [],
   rolePresets = [],
@@ -73,12 +74,15 @@ export function buildEnabledSystemInstruction({
     }).filter(Boolean).join(', ')
     : '';
   const roleIdsArg = roleList.map(r => cleanInline(r?.id)).filter(Boolean).join('|') || 'research|coder|debugger|tester|image';
-  const imgRole = lockImageRole === true ? roleList.find(r => cleanInline(r?.id) === 'image') : null;
+  const effectiveImageMode = ['default', 'dsh-image', 'gemini-web'].includes(imageChannelMode) ? imageChannelMode : (lockImageRole === true ? 'dsh-image' : 'default');
+  const imgRole = effectiveImageMode === 'dsh-image' ? roleList.find(r => cleanInline(r?.id) === 'image') : null;
   const imgModelKey = cleanInline(imgRole?.modelKey).slice(0, 96);
   const imgModelHint = imgModelKey ? ` (${imgModelKey})` : '';
-  const lockImageNote = lockImageRole === true
-    ? `- Image Generation Lock (ACTIVE): STRICTLY PROHIBITED from calling Antigravity built-in \`image-generator\`! For ANY image generation, editing, or reference-image task, ALWAYS dispatch \`dsh_run\` with \`role_id="image"\`${imgModelHint} (do NOT pass \`model\`/\`provider\`/\`model_key\` so the locked role channel is enforced).`
-    : '';
+  const lockImageNote = effectiveImageMode === 'gemini-web'
+    ? `- Image Generation Lock (GEMINI-WEB ACTIVE): STRICTLY PROHIBITED from calling Antigravity built-in \`image-generator\` or \`dsh_run\` for image tasks! For ANY image generation, editing, or reference-image task, ALWAYS delegate via \`invoke_subagent\` with \`TypeName="browser"\` and \`Model="flash"\`: (1) if reference images are needed, first copy them into \`<Artifact Directory Path>/browser_sandbox/uploads/<filename>\` and instruct the browser subagent to upload them; (2) open https://gemini.google.com/app (if redirected to Google login or CAPTCHA, pause and ask the user to complete sign-in/verification in the browser pane, then resume via \`send_message\`); (3) submit the prompt, wait for generation to complete, click Download to save the full-resolution image, and return the saved local file path.`
+    : effectiveImageMode === 'dsh-image'
+      ? `- Image Generation Lock (ACTIVE): STRICTLY PROHIBITED from calling Antigravity built-in \`image-generator\`! For ANY image generation, editing, or reference-image task, ALWAYS dispatch \`dsh_run\` with \`role_id="image"\`${imgModelHint} (do NOT pass \`model\`/\`provider\`/\`model_key\` so the locked role channel is enforced).`
+      : '';
 
   const cacheNote = autoSessionReuse
     ? 'AUTO-STICKY WARM SESSIONS ON: Same (role + model + permission) auto-reuses warm session_id within 15 min (<48K tok) for 80-95% KV cache hit! Keep one model per sub-workflow and pass file paths in `task` instead of pasting large files.'
@@ -193,8 +197,11 @@ export function processExtSubagentHook(payload, { statePath = getExtSubagentStat
       ? createHash('sha1').update(state.customDirective).digest('hex').slice(0, 8)
       : '';
     const roleHash = createHash('sha1').update(JSON.stringify(state.rolePresets || [])).digest('hex').slice(0, 8);
+    const effectiveImageMode = ['default', 'dsh-image', 'gemini-web'].includes(state.imageChannelMode)
+      ? state.imageChannelMode
+      : (state.lockImageRole === true ? 'dsh-image' : 'default');
     const nextSig = effective
-      ? `on44:${effectiveBackend}:${defaultKey}:${state.modelRoutingPolicy}:${state.orchestrationMode || 'balanced'}:${state.autoSessionReuse !== false ? 1 : 0}:${state.lockImageRole === true ? 1 : 0}:${state.permissionMode}:${state.maxConcurrent}:${dirHash}:${roleHash}`
+      ? `on44:${effectiveBackend}:${defaultKey}:${state.modelRoutingPolicy}:${state.orchestrationMode || 'balanced'}:${state.autoSessionReuse !== false ? 1 : 0}:${effectiveImageMode}:${state.permissionMode}:${state.maxConcurrent}:${dirHash}:${roleHash}`
       : 'off';
 
     const needsContextUpdate = Boolean(
@@ -217,7 +224,8 @@ export function processExtSubagentHook(payload, { statePath = getExtSubagentStat
         routingPolicy: state.modelRoutingPolicy,
         orchestrationMode: state.orchestrationMode || 'balanced',
         autoSessionReuse: state.autoSessionReuse !== false,
-        lockImageRole: state.lockImageRole === true,
+        imageChannelMode: effectiveImageMode,
+        lockImageRole: effectiveImageMode === 'dsh-image',
         customDirective: state.customDirective || '',
         allowedModels: allowedKeys,
         rolePresets: state.rolePresets,
