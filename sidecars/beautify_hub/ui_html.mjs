@@ -1047,9 +1047,12 @@ export function createSidebarHtml() {
               <input id="inpApiConnKey" type="password" placeholder="API Key（0600 独立保存，本地 Ollama 可留空）" autocomplete="off" />
               <select id="selApiEffort" class="dsh-select" style="width:92px;">
                 <option value="">推理：默认</option>
+                <option value="none">none (关)</option>
                 <option value="low">low</option>
                 <option value="medium">medium</option>
                 <option value="high">high</option>
+                <option value="xhigh">xhigh</option>
+                <option value="max">max</option>
               </select>
             </div>
             <input id="inpApiManualModels" type="text" placeholder="模型 ID（逗号分隔，留空或点下方自动拉取 /models）" style="width:100%;margin-bottom:6px;" />
