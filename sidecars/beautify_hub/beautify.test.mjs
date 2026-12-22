@@ -58,7 +58,14 @@ import {
   parseCodexJsonLine,
   resolveBackendForProvider,
 } from './ext_providers.mjs';
-import { buildEnabledSystemInstruction, processExtSubagentHook } from '../../hooks/ext_subagent_hook.mjs';
+import {
+  buildCompactReminderInstruction,
+  buildEnabledSystemInstruction,
+  EXT_ANCHOR_MARKER,
+  EXT_REMINDER_MARKER,
+  hasCheckpointAfterMarker,
+  processExtSubagentHook,
+} from '../../hooks/ext_subagent_hook.mjs';
 import { DSH_MCP_TOOLS, handleMcpJsonRpc } from '../../mcp/dsh_mcp_server.mjs';
 import { translateUiText } from './i18n_dict.mjs';
 import { encodeQrMatrix, renderQrSvg } from './qr_svg.mjs';
@@ -5502,4 +5509,174 @@ test('imageChannelMode UI presence: sidebar html/script expose selExtImageChanne
   assert.ok(script.includes('extSubagentImageChannelMode'));
   assert.ok(script.includes('extSubagentLockImageRole'));
   assert.doesNotThrow(() => new Function(script));
+});
+
+test('External Subagent anti-amnesia: periodic >=18 steps reminder fires at invocationNum=0 only, quiet at <18 or invocationNum=1', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-anti-amnesia-periodic-'));
+  try {
+    const statePath = join(root, 'ext-subagent-state.json');
+    const transcriptPath = join(root, 'transcript.jsonl');
+    writeFileSync(transcriptPath, `${JSON.stringify({ type: 'assistant', text: EXT_ANCHOR_MARKER })}\n`, 'utf8');
+    updateExtSubagentState({ moduleEnabled: true, globalEnabled: true, permissionMode: 'workspace-write', conversations: {} }, statePath);
+
+    // Turn 0: initial injection records lastInjectedStep=5 and transcript size
+    const h0 = processExtSubagentHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-am-1',
+      cwd: root,
+      invocationNum: 0,
+      initialNumSteps: 5,
+      transcriptPath,
+    }, { statePath });
+    assert.match(h0.injectSteps?.[0]?.systemMessage?.systemMessage || '', /External Subagent ON/);
+
+    // Turn 1: <18 steps, marker present -> quiet
+    const h1 = processExtSubagentHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-am-1',
+      cwd: root,
+      invocationNum: 0,
+      initialNumSteps: 15,
+      transcriptPath,
+    }, { statePath });
+    assert.deepEqual(h1, {});
+
+    // Turn 2: >=18 steps at invocationNum=0 -> compact REMINDER
+    const h2 = processExtSubagentHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-am-1',
+      cwd: root,
+      invocationNum: 0,
+      initialNumSteps: 23,
+      transcriptPath,
+    }, { statePath });
+    const rem = h2.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.ok(rem.startsWith(EXT_REMINDER_MARKER));
+    assert.match(rem, /dsh_run/);
+    assert.match(rem, />=2 files or >=40 lines/);
+
+    // Turn 3: same >=18 delta but invocationNum=1 -> quiet
+    const h3 = processExtSubagentHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-am-1',
+      cwd: root,
+      invocationNum: 1,
+      initialNumSteps: 45,
+      transcriptPath,
+    }, { statePath });
+    assert.deepEqual(h3, {});
+
+    // Compact reminder content includes image lock & custom directive when configured
+    const remImg = buildCompactReminderInstruction({
+      imageChannelMode: 'gemini-web',
+      customDirective: '先调研后改动\n必须并行',
+      permissionMode: 'workspace-write',
+    });
+    assert.ok(remImg.startsWith(EXT_REMINDER_MARKER));
+    assert.match(remImg, /GEMINI-WEB|browser/);
+    assert.match(remImg, /先调研后改动 必须并行/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('External Subagent anti-amnesia: /compact CHECKPOINT after marker triggers full HARD BOUNDARY re-injection at invocationNum=0, then quiet', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-anti-amnesia-compact-'));
+  try {
+    const statePath = join(root, 'ext-subagent-state.json');
+    const transcriptPath = join(root, 'transcript.jsonl');
+    writeFileSync(transcriptPath, `${JSON.stringify({ type: 'assistant', text: EXT_ANCHOR_MARKER })}\n`, 'utf8');
+    updateExtSubagentState({
+      moduleEnabled: true,
+      globalEnabled: true,
+      permissionMode: 'workspace-write',
+      orchestrationMode: 'balanced',
+      conversations: {},
+    }, statePath);
+
+    // Initial turn
+    const h0 = processExtSubagentHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-am-2',
+      cwd: root,
+      invocationNum: 0,
+      initialNumSteps: 4,
+      transcriptPath,
+    }, { statePath });
+    const initSys = h0.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.ok(initSys.startsWith(EXT_ANCHOR_MARKER));
+    assert.match(initSys, /HARD BOUNDARY/);
+
+    // Steady turn with no CHECKPOINT -> quiet
+    const h1 = processExtSubagentHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-am-2',
+      cwd: root,
+      invocationNum: 0,
+      initialNumSteps: 6,
+      transcriptPath,
+    }, { statePath });
+    assert.deepEqual(h1, {});
+
+    // Simulate /compact: file grows and appends CHECKPOINT line after anchor marker
+    const compactAppend = [
+      JSON.stringify({ type: 'user', text: 'long conversation history '.repeat(80) }),
+      JSON.stringify({ type: 'CHECKPOINT', summary: 'context compacted' }),
+    ].join('\n') + '\n';
+    writeFileSync(transcriptPath, readFileSync(transcriptPath, 'utf8') + compactAppend, 'utf8');
+
+    const h2 = processExtSubagentHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-am-2',
+      cwd: root,
+      invocationNum: 0,
+      initialNumSteps: 6,
+      transcriptPath,
+    }, { statePath });
+    const fullSys = h2.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.ok(fullSys.startsWith(EXT_ANCHOR_MARKER));
+    assert.equal(fullSys.startsWith(EXT_REMINDER_MARKER), false);
+    assert.match(fullSys, /HARD BOUNDARY/);
+
+    // Next turn with no new CHECKPOINT -> quiet (updated transcript size persisted)
+    const h3 = processExtSubagentHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-am-2',
+      cwd: root,
+      invocationNum: 0,
+      initialNumSteps: 7,
+      transcriptPath,
+    }, { statePath });
+    assert.deepEqual(h3, {});
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('External Subagent anti-amnesia: hasCheckpointAfterMarker handles CHECKPOINT line that itself contains anchor marker', () => {
+  // CHECKPOINT line itself mentions EXT_ANCHOR_MARKER -> must still return true
+  const checkpointWithAnchor = [
+    JSON.stringify({ type: 'assistant', text: EXT_ANCHOR_MARKER }),
+    JSON.stringify({ type: 'CHECKPOINT', summary: `summary mentioning ${EXT_ANCHOR_MARKER}` }),
+  ].join('\n');
+  assert.equal(hasCheckpointAfterMarker(checkpointWithAnchor), true);
+
+  // Newer anchor marker after CHECKPOINT -> false
+  const anchorAfterCheckpoint = [
+    JSON.stringify({ type: 'CHECKPOINT', summary: 'older compact' }),
+    JSON.stringify({ type: 'assistant', text: EXT_ANCHOR_MARKER }),
+  ].join('\n');
+  assert.equal(hasCheckpointAfterMarker(anchorAfterCheckpoint), false);
+
+  // Newer reminder marker after CHECKPOINT -> false
+  const reminderAfterCheckpoint = [
+    JSON.stringify({ type: 'CHECKPOINT', summary: 'older compact' }),
+    JSON.stringify({ type: 'assistant', text: EXT_REMINDER_MARKER }),
+  ].join('\n');
+  assert.equal(hasCheckpointAfterMarker(reminderAfterCheckpoint), false);
+
+  // Empty or no markers -> false; CHECKPOINT line without any marker -> true (hits CHECKPOINT first)
+  assert.equal(hasCheckpointAfterMarker(''), false);
+  assert.equal(hasCheckpointAfterMarker(JSON.stringify({ type: 'assistant', text: 'plain history without markers' })), false);
+  assert.equal(hasCheckpointAfterMarker(JSON.stringify({ type: 'CHECKPOINT', summary: 'no markers at all' })), true);
 });

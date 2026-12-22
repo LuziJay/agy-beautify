@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import {
   buildUnifiedModelCatalog,
   claimDraftOverrideForConversation,
@@ -21,6 +22,56 @@ const BACKEND_DISPLAY_NAMES = {
   'codex-cli': 'OpenAI Codex CLI (codex)',
   'openai-api': 'OpenAI-Compatible API',
 };
+
+export const EXT_ANCHOR_MARKER = '[AGY Beautify · External Subagent ON]';
+export const EXT_REMINDER_MARKER = '[AGY Beautify · External Subagent REMINDER]';
+export const CHECKPOINT_RE = /"type"\s*:\s*"CHECKPOINT"/;
+export const TAIL_WINDOW_BYTES = 32768;
+export const PERIODIC_STEP_INTERVAL = 18;
+
+export function hasCheckpointAfterMarker(tailText) {
+  const text = String(tailText || '');
+  if (!text) return false;
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (CHECKPOINT_RE.test(line)) return true;
+    if (line.includes(EXT_ANCHOR_MARKER) || line.includes(EXT_REMINDER_MARKER)) return false;
+  }
+  return false;
+}
+
+export function buildCompactReminderInstruction({
+  backend = 'deepseek-harness',
+  orchestrationMode = 'balanced',
+  permissionMode = 'read-only',
+  imageChannelMode = undefined,
+  lockImageRole = false,
+  customDirective = '',
+} = {}) {
+  const cleanInline = v => String(v || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const effectiveImageMode = ['default', 'dsh-image', 'gemini-web'].includes(imageChannelMode)
+    ? imageChannelMode
+    : (lockImageRole === true ? 'dsh-image' : 'default');
+  const isReadOnly = permissionMode === 'read-only';
+  const backendName = BACKEND_DISPLAY_NAMES[backend] || BACKEND_DISPLAY_NAMES['deepseek-harness'];
+  const writingRule = isReadOnly
+    ? 'In read-only mode, dispatch `dsh_run` FIRST for multi-file research/debug/audit (>=3 files); author new files directly yourself.'
+    : 'Multi-file/script dev (>=2 files or >=40 lines) or batch multi-file probing (>=3 files) MUST dispatch `dsh_run` FIRST (instruct dsh to write files directly on disk!) instead of writing scripts one-by-one yourself.';
+  const imageHint = effectiveImageMode === 'gemini-web'
+    ? 'Image lock: use `invoke_subagent(TypeName="browser", Model="flash")` (gemini.google.com/app), NEVER built-in `image-generator` or `dsh_run`.'
+    : effectiveImageMode === 'dsh-image'
+      ? 'Image lock: ALWAYS use `dsh_run` with `role_id="image"`, NEVER built-in `image-generator`.'
+      : '';
+  const cleanDirective = cleanInline(customDirective).slice(0, 160);
+  return [
+    EXT_REMINDER_MARKER,
+    `External Subagent (${backendName}, \`dsh_run\`) is STILL ENABLED (${orchestrationMode}). ${writingRule}`,
+    imageHint,
+    cleanDirective ? `Custom rule: ${cleanDirective}` : '',
+    'Keep interactive Q&A, single small edits, live web search, and final verification direct.',
+  ].filter(Boolean).join('\n');
+}
 
 export function buildEnabledSystemInstruction({
   conversationId = '',
@@ -59,7 +110,7 @@ export function buildEnabledSystemInstruction({
       ? 'ON-DEMAND ASSIST: Use `dsh_run` mainly when the user asks or for clearly heavy multi-file / long-synthesis workloads.'
       : (isReadOnly
         ? 'BALANCED ORCHESTRATOR (read-only): Act as Architect + Live-Web Grounder + Verifier. Even when the user prompt does NOT mention subagents, proactively dispatch `dsh_run` FIRST for substantive read-only tasks: (1) `research` multi-file codebase/module survey (>=3 files) or long comparative synthesis; (2) `debugger` cross-file root-cause diagnosis, concurrency/edge-case hunt, or architecture/security review; (3) `tester` read-only code audit & test design on existing code. Because permission is `read-only`, do NOT ask `dsh_run` to dump whole new code files as text (author new files directly yourself). Keep trivial 1-3 line edits and quick single-file lookups direct.'
-        : 'BALANCED ORCHESTRATOR (write-enabled): Act as Architect + Live-Web Grounder + Verifier. Even when the user prompt does NOT mention subagents, proactively dispatch `dsh_run` FIRST for substantive tasks across all 4 workflows: (1) `research` multi-file codebase/module survey (>=3 files) or long comparative synthesis; (2) `coder` new module/CLI/feature implementation or multi-function refactor (>=40 lines — instruct dsh to write files directly on disk!); (3) `debugger` cross-file root-cause diagnosis, concurrency/edge-case hunt, or architecture/security review; (4) `tester` unit-test suite authoring on disk + deep code audit. Keep trivial 1-3 line edits and quick single-file lookups direct.');
+        : 'BALANCED ORCHESTRATOR (write-enabled): Act as Architect + Live-Web Grounder + Verifier. HARD BOUNDARY (no incremental snowballing on the main model): whenever work transitions into creating/editing >=2 scripts or modules, writing >=40 lines of new code, multi-file codebase/data probing (>=3 files or batch API/data scan), or unit-test suites, you MUST dispatch dsh_run FIRST (coder/research/debugger/tester — instruct dsh to write files directly on disk!) instead of writing scripts one-by-one yourself. Keep only interactive Q&A (ask_question), single small edits (<=40 lines), login/UI steps, live web search, and final verification direct.');
 
   const cleanInline = v => String(v || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   const roleList = Array.isArray(rolePresets) ? rolePresets : [];
@@ -100,7 +151,7 @@ export function buildEnabledSystemInstruction({
 
   const backendName = BACKEND_DISPLAY_NAMES[backend] || BACKEND_DISPLAY_NAMES['deepseek-harness'];
   return [
-    '[AGY Beautify · External Subagent ON]',
+    EXT_ANCHOR_MARKER,
     `External Subagent (${backendName}, dispatched via dsh_run) is ENABLED${conversationId ? ` (conversation_id="${conversationId}")` : ''}.`,
     `- Orchestration mode: ${modeNote}`,
     `- Model policy: ${policyNote}`,
@@ -201,8 +252,42 @@ export function processExtSubagentHook(payload, { statePath = getExtSubagentStat
       ? state.imageChannelMode
       : (state.lockImageRole === true ? 'dsh-image' : 'default');
     const nextSig = effective
-      ? `on44:${effectiveBackend}:${defaultKey}:${state.modelRoutingPolicy}:${state.orchestrationMode || 'balanced'}:${state.autoSessionReuse !== false ? 1 : 0}:${effectiveImageMode}:${state.permissionMode}:${state.maxConcurrent}:${dirHash}:${roleHash}`
+      ? `on45:${effectiveBackend}:${defaultKey}:${state.modelRoutingPolicy}:${state.orchestrationMode || 'balanced'}:${state.autoSessionReuse !== false ? 1 : 0}:${effectiveImageMode}:${state.permissionMode}:${state.maxConcurrent}:${dirHash}:${roleHash}`
       : 'off';
+
+    const invocationNum = Number(input.invocationNum || 0);
+    const initialSteps = (input.initialNumSteps !== undefined && input.initialNumSteps !== null && Number.isFinite(Number(input.initialNumSteps)))
+      ? Number(input.initialNumSteps)
+      : null;
+    const transcriptPath = String(input.transcriptPath || '').trim();
+    const lastStep = (prevConv.lastInjectedStep !== undefined && prevConv.lastInjectedStep !== null && Number.isFinite(Number(prevConv.lastInjectedStep)))
+      ? Number(prevConv.lastInjectedStep)
+      : -1;
+    const lastSize = Number(prevConv.lastTranscriptSize) || 0;
+
+    let hasTranscript = false;
+    let currentSize = lastSize;
+    let tail = '';
+    if (effective && prevSig === nextSig && invocationNum === 0 && transcriptPath) {
+      try {
+        const fd = openSync(transcriptPath, 'r');
+        try {
+          const st = fstatSync(fd);
+          currentSize = Number(st.size) || 0;
+          hasTranscript = true;
+          const readLen = Math.min(currentSize, TAIL_WINDOW_BYTES);
+          if (readLen > 0) {
+            const buf = Buffer.allocUnsafe(readLen);
+            const bytesRead = readSync(fd, buf, 0, readLen, Math.max(0, currentSize - readLen));
+            tail = buf.subarray(0, bytesRead).toString('utf8');
+          }
+        } finally {
+          closeSync(fd);
+        }
+      } catch {
+        hasTranscript = false;
+      }
+    }
 
     const needsContextUpdate = Boolean(
       convId && (
@@ -236,9 +321,47 @@ export function processExtSubagentHook(payload, { statePath = getExtSubagentStat
     } else if (!effective && /^on\d*:/.test(prevSig)) {
       injectText = buildDisabledSystemInstruction();
       nextRecordedSig = 'off';
+    } else if (effective && prevSig === nextSig && invocationNum === 0) {
+      const compactDetected = Boolean(
+        (hasTranscript && currentSize < lastSize)
+        || (hasTranscript && currentSize !== lastSize && hasCheckpointAfterMarker(tail))
+        || (initialSteps !== null && lastStep >= 0 && initialSteps < lastStep),
+      );
+      if (compactDetected) {
+        injectText = buildEnabledSystemInstruction({
+          conversationId: convId,
+          cwd,
+          backend: effectiveBackend,
+          defaultModelKey: defaultKey,
+          routingPolicy: state.modelRoutingPolicy,
+          orchestrationMode: state.orchestrationMode || 'balanced',
+          autoSessionReuse: state.autoSessionReuse !== false,
+          imageChannelMode: effectiveImageMode,
+          lockImageRole: effectiveImageMode === 'dsh-image',
+          customDirective: state.customDirective || '',
+          allowedModels: allowedKeys,
+          rolePresets: state.rolePresets,
+          permissionMode: state.permissionMode,
+          maxConcurrent: state.maxConcurrent,
+        });
+      } else if (
+        (initialSteps !== null && lastStep >= 0 && (initialSteps - lastStep) >= PERIODIC_STEP_INTERVAL)
+        || (hasTranscript && !tail.includes(EXT_ANCHOR_MARKER) && !tail.includes(EXT_REMINDER_MARKER))
+      ) {
+        injectText = buildCompactReminderInstruction({
+          backend: effectiveBackend,
+          orchestrationMode: state.orchestrationMode || 'balanced',
+          permissionMode: state.permissionMode,
+          imageChannelMode: effectiveImageMode,
+          lockImageRole: effectiveImageMode === 'dsh-image',
+          customDirective: state.customDirective || '',
+        });
+      }
     }
 
-    if (needsContextUpdate || nextRecordedSig !== prevSig) {
+    if (needsContextUpdate || nextRecordedSig !== prevSig || injectText) {
+      const nextInjectedStep = initialSteps !== null ? initialSteps : (lastStep >= 0 ? lastStep : 0);
+      const nextTranscriptSize = hasTranscript ? currentSize : lastSize;
       try {
         mutateExtSubagentState(cur => {
           if (!convId) return cur;
@@ -255,6 +378,7 @@ export function processExtSubagentHook(payload, { statePath = getExtSubagentStat
                 cwd: cwd || latestConv.cwd || '',
                 lastSeenAt: Date.now(),
                 lastInjectedSignature: nextRecordedSig,
+                ...(injectText ? { lastInjectedStep: nextInjectedStep, lastTranscriptSize: nextTranscriptSize } : {}),
               },
             },
           };

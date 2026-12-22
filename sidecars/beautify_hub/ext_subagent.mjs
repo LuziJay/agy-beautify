@@ -474,6 +474,8 @@ export function sanitizeExtSubagentState(raw) {
         cwd: typeof v.cwd === 'string' ? v.cwd.slice(0, 400) : '',
         lastSeenAt: Number(v.lastSeenAt) || 0,
         lastInjectedSignature: typeof v.lastInjectedSignature === 'string' ? v.lastInjectedSignature.slice(0, 320) : '',
+        ...(v.lastInjectedStep !== undefined && v.lastInjectedStep !== null && Number.isFinite(Number(v.lastInjectedStep)) ? { lastInjectedStep: Math.max(0, Math.round(Number(v.lastInjectedStep))) } : {}),
+        lastTranscriptSize: Math.max(0, Math.round(Number(v.lastTranscriptSize) || 0)),
         lastSessionId: typeof v.lastSessionId === 'string' ? v.lastSessionId.slice(0, 120) : '',
         totalRuns: Math.max(0, Number(v.totalRuns) || 0),
         totalTokens: Math.max(0, Number(v.totalTokens) || 0),
