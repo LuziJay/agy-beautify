@@ -2019,7 +2019,7 @@ export function createExtSubagentManager({
     for (const [prov, info] of circuitBreakers.entries()) {
       if (info.until > now) {
         out[prov] = { remainSec: Math.ceil((info.until - now) / 1000), reason: info.reason, count: info.count };
-      } else {
+      } else if (info.until > 0 || now > (info.streakExpiresAt || 0)) {
         circuitBreakers.delete(prov);
       }
     }
@@ -2438,13 +2438,23 @@ export function createExtSubagentManager({
           job.finalText = redactSecrets(accumulatedText, secrets);
         }
         if (status === 'error' && isRiskOrRateLimitError(job.error)) {
+          const nowErr = Date.now();
           const prev = circuitBreakers.get(effProvider);
+          const nextCount = (prev && prev.until === 0 && nowErr <= (prev.streakExpiresAt || 0))
+            ? (prev.count || 0) + 1
+            : 1;
+          const tripped = nextCount >= 3;
           circuitBreakers.set(effProvider, {
-            until: Date.now() + 120_000,
+            until: tripped ? nowErr + 45_000 : 0,
+            streakExpiresAt: nowErr + 180_000,
             reason: job.error.slice(0, 120),
-            count: (prev?.count || 0) + 1,
+            count: nextCount,
           });
-          pushJobEvent(job, 'error', '🛡️ 防风控熔断已触发 (120s)', `通道 ${effProvider} 返回鉴权/限流错误，已自动暂停重试`);
+          if (tripped) {
+            pushJobEvent(job, 'error', '🛡️ 防风控熔断已触发 (45s)', `通道 ${effProvider} 连续 3 次返回鉴权/限流错误，已自动冷却 45s`);
+          } else {
+            pushJobEvent(job, 'warn', `⚠️ 鉴权/限流波动 (${nextCount}/3)`, `通道 ${effProvider} 偶发限流/波动，允许重试（满 3 次将触发 45s 冷却）`);
+          }
         } else if (status === 'completed') {
           circuitBreakers.delete(effProvider);
         }
